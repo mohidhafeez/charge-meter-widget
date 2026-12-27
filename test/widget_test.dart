@@ -28,8 +28,11 @@ class _FakeChargeBridge extends ChargeBridge {
   }
 
   @override
-  Future<WidgetStatus> getWidgetStatus() async =>
-      const WidgetStatus(widgetCount: 1, canPin: true);
+  Future<WidgetStatus> getWidgetStatus() async => const WidgetStatus(
+        widgetCount: 1,
+        canPin: true,
+        monitorRunning: true,
+      );
 
   @override
   Future<bool> hasNotificationPermission() async => true;

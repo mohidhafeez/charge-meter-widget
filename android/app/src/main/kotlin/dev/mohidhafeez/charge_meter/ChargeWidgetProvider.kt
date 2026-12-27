@@ -31,6 +31,7 @@ class ChargeWidgetProvider : AppWidgetProvider() {
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
+        updateAllWidgets(context)
         ChargeMonitorService.syncWithState(context)
     }
 
@@ -56,7 +57,6 @@ class ChargeWidgetProvider : AppWidgetProvider() {
 
     companion object {
         const val ACTION_REFRESH = "dev.mohidhafeez.charge_meter.ACTION_REFRESH_WIDGET"
-        private val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
 
         fun hasWidgets(context: Context): Boolean = getWidgetIds(context).isNotEmpty()
 
@@ -67,11 +67,12 @@ class ChargeWidgetProvider : AppWidgetProvider() {
         }
 
         fun updateAllWidgets(context: Context, preloaded: BatterySnapshot? = null): BatterySnapshot {
-            val snapshot = preloaded ?: BatteryStatsReader.read(context)
-            val manager = AppWidgetManager.getInstance(context)
-            val ids = getWidgetIds(context)
+            val appContext = context.applicationContext
+            val snapshot = preloaded ?: BatteryStatsReader.read(appContext)
+            val manager = AppWidgetManager.getInstance(appContext)
+            val ids = getWidgetIds(appContext)
             for (id in ids) {
-                updateSingleWidget(context, manager, id, snapshot)
+                updateSingleWidget(appContext, manager, id, snapshot)
             }
             return snapshot
         }
@@ -123,6 +124,7 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             val voltsText = String.format(Locale.US, "%.2f V", snapshot.voltageVolts)
             val tempText = String.format(Locale.US, "%.1f°C", snapshot.temperatureC)
             val percentText = "${snapshot.levelPercent}%"
+            val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
             val updatedText = timeFormat.format(Date(snapshot.timestampMs))
 
             val headerStatus = if (snapshot.isPlugged) {
@@ -151,16 +153,8 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             views.setTextColor(R.id.widget_updated, secondaryText)
 
             views.setProgressBar(R.id.widget_battery_bar, 100, snapshot.levelPercent, false)
-            views.setInt(
-                R.id.widget_bolt_icon,
-                "setColorFilter",
-                accentColor,
-            )
-            views.setInt(
-                R.id.widget_refresh_btn,
-                "setColorFilter",
-                secondaryText,
-            )
+            views.setInt(R.id.widget_bolt_icon, "setColorFilter", accentColor)
+            views.setInt(R.id.widget_refresh_btn, "setColorFilter", secondaryText)
 
             // Open app on widget body click
             val launchIntent = Intent(context, MainActivity::class.java).apply {

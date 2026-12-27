@@ -143,10 +143,12 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
           ? await widget.bridge.refreshWidget()
           : await widget.bridge.getSnapshot();
       final ws = await widget.bridge.getWidgetStatus();
+      final hasPerm = await widget.bridge.hasNotificationPermission();
       if (!mounted) return;
       setState(() {
         _recordSnapshot(snap);
         _widgetStatus = ws;
+        _hasNotifPermission = hasPerm;
         if (syncWidget) {
           _statusMessage = 'Widget refreshed (${snap.formattedTime})';
         }
@@ -163,9 +165,11 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
     _restartPolling();
     try {
       final result = await widget.bridge.updateSettings(next);
+      final ws = await widget.bridge.getWidgetStatus();
       if (!mounted) return;
       setState(() {
         _settings = result.settings;
+        _widgetStatus = ws;
         _recordSnapshot(result.snapshot);
       });
     } catch (_) {
@@ -186,7 +190,27 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
     await _saveSettings(_settings.copyWith(liveMonitorEnabled: enabled));
   }
 
+  Future<void> _requestBatteryUnrestricted() async {
+    try {
+      await widget.bridge.requestIgnoreBatteryOptimization();
+    } catch (_) {}
+  }
+
+  Future<void> _requestNotifications() async {
+    try {
+      final granted = await widget.bridge.requestNotificationPermission();
+      if (!mounted) return;
+      setState(() {
+        _hasNotifPermission = granted;
+      });
+      await _refreshAll(syncWidget: true);
+    } catch (_) {}
+  }
+
   Future<void> _pinWidget() async {
+    if (_settings.liveMonitorEnabled && !_hasNotifPermission) {
+      await _requestNotifications();
+    }
     try {
       final requested = await widget.bridge.requestPinWidget();
       if (!mounted) return;
@@ -690,8 +714,87 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
               ),
             ],
           ),
+          const SizedBox(height: 12),
+          _buildMonitorStatusBanner(accent),
         ],
       ),
+    );
+  }
+
+  Widget _buildMonitorStatusBanner(Color accent) {
+    final running = _widgetStatus.monitorRunning;
+    final statusColor = running ? accent : const Color(0xFFF59E0B);
+    final statusText = running
+        ? 'Live monitor active · every ${_settings.refreshIntervalSec}s'
+        : _widgetStatus.widgetCount == 0
+            ? 'Add the widget to start real-time updates'
+            : !_settings.liveMonitorEnabled
+                ? 'Live monitor is turned off'
+                : _settings.monitorMode == 'charging' &&
+                        _snapshot?.isPlugged != true
+                    ? 'Waiting for charger (Charging-only mode)'
+                    : 'Live monitor stopped — tap Sync to restart';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          decoration: BoxDecoration(
+            color: statusColor.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(
+                  color: statusColor,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  statusText,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: statusColor,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (!_hasNotifPermission && _settings.liveMonitorEnabled) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _requestNotifications,
+            icon: const Icon(Icons.notifications_active_rounded, size: 16),
+            label: const Text('Allow notifications for live updates'),
+          ),
+        ],
+        if (_widgetStatus.batteryOptimized && _settings.liveMonitorEnabled) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _requestBatteryUnrestricted,
+            icon: const Icon(Icons.battery_saver_rounded, size: 16),
+            label: const Text('Allow Unrestricted Battery (prevent kill)'),
+          ),
+        ],
+        if (_widgetStatus.lastServiceError != null &&
+            _widgetStatus.lastServiceError!.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            'Last error: ${_widgetStatus.lastServiceError}',
+            style: const TextStyle(fontSize: 11, color: Color(0xFFFB7185)),
+          ),
+        ],
+      ],
     );
   }
 
@@ -717,15 +820,43 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
           const SizedBox(height: 8),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Live Monitor while charging'),
+            title: const Text('Real-time Live Monitor'),
             subtitle: const Text(
-              'Keeps widget updated in real time only when plugged in',
+              'Updates the widget live while the screen is on (pauses when screen turns off)',
               style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
             ),
             value: _settings.liveMonitorEnabled,
             activeThumbColor: accent,
             onChanged: _toggleLiveMonitor,
           ),
+          if (_settings.liveMonitorEnabled) ...[
+            const SizedBox(height: 4),
+            const Text(
+              'Update when',
+              style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                ChoiceChip(
+                  label: const Text('Always (screen on)'),
+                  selected: _settings.monitorMode == 'always',
+                  onSelected: (_) => _saveSettings(
+                    _settings.copyWith(monitorMode: 'always'),
+                  ),
+                ),
+                ChoiceChip(
+                  label: const Text('Charging only'),
+                  selected: _settings.monitorMode == 'charging',
+                  onSelected: (_) => _saveSettings(
+                    _settings.copyWith(monitorMode: 'charging'),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+          ],
           const Divider(color: Color(0x2294A3B8)),
           const SizedBox(height: 4),
           const Text(

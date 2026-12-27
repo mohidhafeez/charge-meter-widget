@@ -5,13 +5,16 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -19,28 +22,72 @@ import kotlin.math.roundToInt
 class ChargeMonitorService : Service() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var isRunning = false
+    private var receiverRegistered = false
+    private var isScreenInteractive = true
+
+    private val systemReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    isScreenInteractive = false
+                    handler.removeCallbacks(tickRunnable)
+                }
+
+                Intent.ACTION_SCREEN_ON,
+                Intent.ACTION_USER_PRESENT,
+                -> {
+                    isScreenInteractive = true
+                    refreshNowAndSchedule(immediate = true)
+                }
+
+                Intent.ACTION_BATTERY_CHANGED,
+                Intent.ACTION_POWER_CONNECTED,
+                Intent.ACTION_POWER_DISCONNECTED,
+                -> {
+                    val settings = ChargePrefs.load(this@ChargeMonitorService)
+                    val plugged = BatteryStatsReader.isDevicePlugged(this@ChargeMonitorService)
+                    if (!shouldRunFor(this@ChargeMonitorService, settings, plugged)) {
+                        ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
+                        stopSelf()
+                        return
+                    }
+                    refreshNowAndSchedule(immediate = false)
+                }
+            }
+        }
+    }
 
     private val tickRunnable = object : Runnable {
         override fun run() {
-            if (!isRunning) return
+            if (!isServiceRunning) return
             val settings = ChargePrefs.load(this@ChargeMonitorService)
-            if (!settings.liveMonitorEnabled || !BatteryStatsReader.isDevicePlugged(this@ChargeMonitorService)) {
+            val plugged = BatteryStatsReader.isDevicePlugged(this@ChargeMonitorService)
+            if (!shouldRunFor(this@ChargeMonitorService, settings, plugged)) {
                 ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
                 stopSelf()
                 return
             }
 
-            val snapshot = ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
-            val notificationManager =
-                getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            notificationManager.notify(NOTIFICATION_ID, buildNotification(snapshot))
+            if (isScreenInteractive) {
+                val snapshot = ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
+                updateNotification(snapshot)
+            }
 
-            handler.postDelayed(this, settings.refreshIntervalSec * 1000L)
+            handler.removeCallbacks(this)
+            if (isScreenInteractive) {
+                handler.postDelayed(this, settings.refreshIntervalSec.coerceIn(1, 30) * 1000L)
+            }
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        isScreenInteractive = pm.isInteractive
+        registerSystemReceiver()
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
@@ -50,32 +97,95 @@ class ChargeMonitorService : Service() {
             return START_NOT_STICKY
         }
 
+        val settings = ChargePrefs.load(this)
+        val plugged = BatteryStatsReader.isDevicePlugged(this)
+        if (!shouldRunFor(this, settings, plugged)) {
+            ChargeWidgetProvider.updateAllWidgets(this)
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
         ensureNotificationChannel()
         val snapshot = BatteryStatsReader.read(this)
         val notification = buildNotification(snapshot)
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+            isServiceRunning = true
+            ChargePrefs.setLastServiceError(this, null)
+        } catch (e: Exception) {
+            isServiceRunning = false
+            ChargePrefs.setLastServiceError(
+                this,
+                e.message ?: e.javaClass.simpleName,
             )
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
+        val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+        isScreenInteractive = pm.isInteractive
+
         ChargeWidgetProvider.updateAllWidgets(this, snapshot)
-        if (!isRunning) {
-            isRunning = true
-            handler.post(tickRunnable)
-        }
+        refreshNowAndSchedule(immediate = false)
         return START_STICKY
     }
 
     override fun onDestroy() {
-        isRunning = false
+        isServiceRunning = false
         handler.removeCallbacks(tickRunnable)
+        unregisterSystemReceiver()
         super.onDestroy()
+    }
+
+    private fun refreshNowAndSchedule(immediate: Boolean) {
+        val settings = ChargePrefs.load(this)
+        val snapshot = ChargeWidgetProvider.updateAllWidgets(this)
+        updateNotification(snapshot)
+        handler.removeCallbacks(tickRunnable)
+        if (isScreenInteractive) {
+            val delayMs = if (immediate) 250L else settings.refreshIntervalSec.coerceIn(1, 30) * 1000L
+            handler.postDelayed(tickRunnable, delayMs)
+        }
+    }
+
+    private fun registerSystemReceiver() {
+        if (receiverRegistered) return
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(systemReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(systemReceiver, filter)
+            }
+            receiverRegistered = true
+        } catch (_: Exception) {
+            // Fallback polling still runs via Handler.
+        }
+    }
+
+    private fun unregisterSystemReceiver() {
+        if (!receiverRegistered) return
+        try {
+            unregisterReceiver(systemReceiver)
+        } catch (_: Exception) {
+        }
+        receiverRegistered = false
     }
 
     private fun ensureNotificationChannel() {
@@ -88,12 +198,20 @@ class ChargeMonitorService : Service() {
             "Live Charging Monitor",
             NotificationManager.IMPORTANCE_LOW,
         ).apply {
-            description = "Updates the home screen charging current widget while plugged in."
+            description = "Keeps the home screen mA / W widget updated in real time."
             setShowBadge(false)
             enableLights(false)
             enableVibration(false)
         }
         manager.createNotificationChannel(channel)
+    }
+
+    private fun updateNotification(snapshot: BatterySnapshot) {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID, buildNotification(snapshot))
+        } catch (_: Exception) {
+        }
     }
 
     private fun buildNotification(snapshot: BatterySnapshot): Notification {
@@ -152,29 +270,52 @@ class ChargeMonitorService : Service() {
         private const val CHANNEL_ID = "charge_meter_live"
         private const val NOTIFICATION_ID = 4107
         const val ACTION_STOP = "dev.mohidhafeez.charge_meter.ACTION_STOP_MONITOR"
+        const val ACTION_RESYNC = "dev.mohidhafeez.charge_meter.ACTION_RESYNC_MONITOR"
+
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
+
+        private fun shouldRunFor(
+            context: Context,
+            settings: ChargeSettings,
+            isPlugged: Boolean,
+        ): Boolean {
+            if (!settings.liveMonitorEnabled) return false
+            if (!ChargeWidgetProvider.hasWidgets(context)) return false
+            if (settings.monitorMode == ChargeSettings.MODE_CHARGING_ONLY && !isPlugged) {
+                return false
+            }
+            return true
+        }
 
         fun syncWithState(context: Context) {
-            val settings = ChargePrefs.load(context)
-            val shouldRun = settings.liveMonitorEnabled &&
-                BatteryStatsReader.isDevicePlugged(context) &&
-                ChargeWidgetProvider.hasWidgets(context)
-            if (shouldRun) {
-                start(context)
+            val appContext = context.applicationContext
+            val settings = ChargePrefs.load(appContext)
+            val isPlugged = BatteryStatsReader.isDevicePlugged(appContext)
+            if (shouldRunFor(appContext, settings, isPlugged)) {
+                start(appContext)
             } else {
-                stop(context)
+                stop(appContext)
             }
         }
 
         fun start(context: Context) {
             try {
-                val intent = Intent(context, ChargeMonitorService::class.java)
+                val intent = Intent(context, ChargeMonitorService::class.java).apply {
+                    action = ACTION_RESYNC
+                }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
                 } else {
                     context.startService(intent)
                 }
-            } catch (_: Exception) {
-                // Background start restrictions may apply on some OEM ROMs; tap-to-refresh still works.
+            } catch (e: Exception) {
+                isServiceRunning = false
+                ChargePrefs.setLastServiceError(
+                    context,
+                    e.message ?: e.javaClass.simpleName,
+                )
             }
         }
 
@@ -182,8 +323,8 @@ class ChargeMonitorService : Service() {
             try {
                 context.stopService(Intent(context, ChargeMonitorService::class.java))
             } catch (_: Exception) {
-                // Ignore if service was not running.
             }
+            isServiceRunning = false
         }
     }
 }

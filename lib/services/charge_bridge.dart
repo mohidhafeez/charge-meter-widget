@@ -58,4 +58,8 @@ class ChargeBridge {
         await _channel.invokeMethod<bool>('requestNotificationPermission');
     return ok ?? false;
   }
+
+  Future<void> requestIgnoreBatteryOptimization() async {
+    await _channel.invokeMethod<bool>('requestIgnoreBatteryOptimization');
+  }
 }

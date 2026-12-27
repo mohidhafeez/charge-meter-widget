@@ -1,8 +1,13 @@
 package dev.mohidhafeez.charge_meter
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -10,6 +15,14 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     private val channelName = "dev.mohidhafeez.charge_meter/battery"
     private var pendingPermissionResult: MethodChannel.Result? = null
+
+    override fun onResume() {
+        super.onResume()
+        // Starting the foreground monitor while the activity is visible avoids
+        // Android 12+ background ForegroundServiceStartNotAllowedException.
+        ChargeWidgetProvider.updateAllWidgets(this)
+        ChargeMonitorService.syncWithState(this)
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -39,6 +52,8 @@ class MainActivity : FlutterActivity() {
                             signMode = call.argument<String>("signMode") ?: current.signMode,
                             liveMonitorEnabled = call.argument<Boolean>("liveMonitorEnabled")
                                 ?: current.liveMonitorEnabled,
+                            monitorMode = call.argument<String>("monitorMode")
+                                ?: current.monitorMode,
                             refreshIntervalSec = call.argument<Int>("refreshIntervalSec")
                                 ?: current.refreshIntervalSec,
                             widgetTheme = call.argument<String>("widgetTheme")
@@ -72,6 +87,9 @@ class MainActivity : FlutterActivity() {
                             mapOf(
                                 "widgetCount" to ChargeWidgetProvider.getWidgetIds(this).size,
                                 "canPin" to canPin,
+                                "monitorRunning" to ChargeMonitorService.isServiceRunning,
+                                "batteryOptimized" to isBatteryOptimized(),
+                                "lastServiceError" to ChargePrefs.getLastServiceError(this),
                             ),
                         )
                     }
@@ -86,6 +104,7 @@ class MainActivity : FlutterActivity() {
 
                     "requestNotificationPermission" -> {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotificationPermission()) {
+                            ChargeMonitorService.syncWithState(this)
                             result.success(true)
                         } else {
                             pendingPermissionResult = result
@@ -96,9 +115,36 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
+                    "requestIgnoreBatteryOptimization" -> {
+                        requestIgnoreBatteryOptimization()
+                        result.success(true)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun isBatteryOptimized(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return false
+        val pm = getSystemService(PowerManager::class.java) ?: return false
+        return !pm.isIgnoringBatteryOptimizations(packageName)
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimization() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            } catch (_: Exception) {
+            }
+        }
     }
 
     private fun hasNotificationPermission(): Boolean {

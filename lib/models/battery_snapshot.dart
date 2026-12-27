@@ -92,13 +92,15 @@ class ChargeSettings {
     this.unitMode = 'auto',
     this.signMode = 'auto',
     this.liveMonitorEnabled = true,
-    this.refreshIntervalSec = 3,
+    this.monitorMode = 'always',
+    this.refreshIntervalSec = 2,
     this.widgetTheme = 'dark',
   });
 
   final String unitMode;
   final String signMode;
   final bool liveMonitorEnabled;
+  final String monitorMode;
   final int refreshIntervalSec;
   final String widgetTheme;
 
@@ -107,7 +109,8 @@ class ChargeSettings {
       unitMode: (map['unitMode'] as String?) ?? 'auto',
       signMode: (map['signMode'] as String?) ?? 'auto',
       liveMonitorEnabled: (map['liveMonitorEnabled'] as bool?) ?? true,
-      refreshIntervalSec: (map['refreshIntervalSec'] as num?)?.toInt() ?? 3,
+      monitorMode: (map['monitorMode'] as String?) ?? 'always',
+      refreshIntervalSec: (map['refreshIntervalSec'] as num?)?.toInt() ?? 2,
       widgetTheme: (map['widgetTheme'] as String?) ?? 'dark',
     );
   }
@@ -116,6 +119,7 @@ class ChargeSettings {
         'unitMode': unitMode,
         'signMode': signMode,
         'liveMonitorEnabled': liveMonitorEnabled,
+        'monitorMode': monitorMode,
         'refreshIntervalSec': refreshIntervalSec,
         'widgetTheme': widgetTheme,
       };
@@ -124,6 +128,7 @@ class ChargeSettings {
     String? unitMode,
     String? signMode,
     bool? liveMonitorEnabled,
+    String? monitorMode,
     int? refreshIntervalSec,
     String? widgetTheme,
   }) {
@@ -131,6 +136,7 @@ class ChargeSettings {
       unitMode: unitMode ?? this.unitMode,
       signMode: signMode ?? this.signMode,
       liveMonitorEnabled: liveMonitorEnabled ?? this.liveMonitorEnabled,
+      monitorMode: monitorMode ?? this.monitorMode,
       refreshIntervalSec: refreshIntervalSec ?? this.refreshIntervalSec,
       widgetTheme: widgetTheme ?? this.widgetTheme,
     );
@@ -141,15 +147,24 @@ class WidgetStatus {
   const WidgetStatus({
     required this.widgetCount,
     required this.canPin,
+    this.monitorRunning = false,
+    this.batteryOptimized = false,
+    this.lastServiceError,
   });
 
   final int widgetCount;
   final bool canPin;
+  final bool monitorRunning;
+  final bool batteryOptimized;
+  final String? lastServiceError;
 
   factory WidgetStatus.fromMap(Map<Object?, Object?> map) {
     return WidgetStatus(
       widgetCount: (map['widgetCount'] as num?)?.toInt() ?? 0,
       canPin: (map['canPin'] as bool?) ?? false,
+      monitorRunning: (map['monitorRunning'] as bool?) ?? false,
+      batteryOptimized: (map['batteryOptimized'] as bool?) ?? false,
+      lastServiceError: map['lastServiceError'] as String?,
     );
   }
 }

@@ -7,13 +7,15 @@ data class ChargeSettings(
     val unitMode: String = UNIT_AUTO,
     val signMode: String = SIGN_AUTO,
     val liveMonitorEnabled: Boolean = true,
-    val refreshIntervalSec: Int = 3,
+    val monitorMode: String = MODE_ALWAYS,
+    val refreshIntervalSec: Int = 2,
     val widgetTheme: String = THEME_DARK,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "unitMode" to unitMode,
         "signMode" to signMode,
         "liveMonitorEnabled" to liveMonitorEnabled,
+        "monitorMode" to monitorMode,
         "refreshIntervalSec" to refreshIntervalSec,
         "widgetTheme" to widgetTheme,
     )
@@ -27,6 +29,9 @@ data class ChargeSettings(
         const val SIGN_NORMAL = "normal"
         const val SIGN_INVERTED = "inverted"
 
+        const val MODE_ALWAYS = "always"
+        const val MODE_CHARGING_ONLY = "charging"
+
         const val THEME_DARK = "dark"
         const val THEME_GLASS = "glass"
         const val THEME_LIGHT = "light"
@@ -38,11 +43,13 @@ object ChargePrefs {
     private const val KEY_UNIT_MODE = "unit_mode"
     private const val KEY_SIGN_MODE = "sign_mode"
     private const val KEY_LIVE_MONITOR = "live_monitor_enabled"
+    private const val KEY_MONITOR_MODE = "monitor_mode"
     private const val KEY_REFRESH_INTERVAL = "refresh_interval_sec"
     private const val KEY_WIDGET_THEME = "widget_theme"
     private const val KEY_OBSERVED_UA = "observed_micro_amps"
     private const val KEY_LAST_CURRENT_MA = "last_current_ma"
     private const val KEY_LAST_POWER_W = "last_power_w"
+    private const val KEY_LAST_SERVICE_ERROR = "last_service_error"
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -55,7 +62,9 @@ object ChargePrefs {
             signMode = p.getString(KEY_SIGN_MODE, ChargeSettings.SIGN_AUTO)
                 ?: ChargeSettings.SIGN_AUTO,
             liveMonitorEnabled = p.getBoolean(KEY_LIVE_MONITOR, true),
-            refreshIntervalSec = p.getInt(KEY_REFRESH_INTERVAL, 3).coerceIn(1, 30),
+            monitorMode = p.getString(KEY_MONITOR_MODE, ChargeSettings.MODE_ALWAYS)
+                ?: ChargeSettings.MODE_ALWAYS,
+            refreshIntervalSec = p.getInt(KEY_REFRESH_INTERVAL, 2).coerceIn(1, 30),
             widgetTheme = p.getString(KEY_WIDGET_THEME, ChargeSettings.THEME_DARK)
                 ?: ChargeSettings.THEME_DARK,
         )
@@ -66,6 +75,7 @@ object ChargePrefs {
             .putString(KEY_UNIT_MODE, settings.unitMode)
             .putString(KEY_SIGN_MODE, settings.signMode)
             .putBoolean(KEY_LIVE_MONITOR, settings.liveMonitorEnabled)
+            .putString(KEY_MONITOR_MODE, settings.monitorMode)
             .putInt(KEY_REFRESH_INTERVAL, settings.refreshIntervalSec.coerceIn(1, 30))
             .putString(KEY_WIDGET_THEME, settings.widgetTheme)
             .apply()
@@ -83,5 +93,15 @@ object ChargePrefs {
             .putFloat(KEY_LAST_CURRENT_MA, currentMa.toFloat())
             .putFloat(KEY_LAST_POWER_W, powerWatts.toFloat())
             .apply()
+    }
+
+    fun getLastServiceError(context: Context): String? =
+        prefs(context).getString(KEY_LAST_SERVICE_ERROR, null)
+
+    fun setLastServiceError(context: Context, error: String?) {
+        prefs(context).edit().apply {
+            if (error == null) remove(KEY_LAST_SERVICE_ERROR)
+            else putString(KEY_LAST_SERVICE_ERROR, error)
+        }.apply()
     }
 }

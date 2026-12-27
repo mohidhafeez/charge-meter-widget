@@ -49,6 +49,7 @@ jobs:
             echo "RELEASE_KEY_PASSWORD=${{ secrets.RELEASE_KEY_PASSWORD }}" >> "$GITHUB_ENV"
           else
             KEY_PASS=$(openssl rand -base64 24 | tr -d '/+=')
+            echo "::add-mask::$KEY_PASS"
             keytool -genkeypair -v \
               -keystore "$RUNNER_TEMP/release.jks" \
               -storetype PKCS12 \
