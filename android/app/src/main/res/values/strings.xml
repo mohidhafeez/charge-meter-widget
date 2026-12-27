@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ChargeMeter</string>
+    <string name="widget_name">ChargeMeter (mA / W)</string>
+    <string name="widget_description">Shows live charging current (mA), wattage (W), voltage, battery percentage, and temperature on your home screen.</string>
+</resources>
