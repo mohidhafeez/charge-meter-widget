@@ -1,0 +1,38 @@
+name: Publish Existing APK Artifact
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: true
+        default: 'v1.0.0'
+      run_id:
+        description: 'Build workflow run ID containing ChargeMeter-release-apk'
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download APK artifact and publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p dist
+          gh run download "$RUN_ID" -n ChargeMeter-release-apk -D dist
+          mv dist/app-release.apk dist/ChargeMeter-release.apk
+          SHA=$(sha256sum dist/ChargeMeter-release.apk | awk '{print $1}')
+          printf "Direct APK download for **ChargeMeter** — Flutter Android app with a native home screen widget showing live charging current (mA), power (W), voltage, battery %%, and temperature.\n\n**Install:** Download \`ChargeMeter-release.apk\`, install on your Android phone, open ChargeMeter, and tap **Add Widget** (or long-press home screen → Widgets → ChargeMeter).\n\nSHA-256: \`%s\`\n" "$SHA" > /tmp/release_notes.md
+          gh release create "$TAG" dist/ChargeMeter-release.apk \
+            --title "ChargeMeter $TAG" \
+            --notes-file /tmp/release_notes.md
