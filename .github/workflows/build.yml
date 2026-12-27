@@ -39,10 +39,55 @@ jobs:
       - name: Run tests
         run: flutter test
 
-      - name: Build release APK
+      - name: Generate release keystore (if no secrets provided)
         run: |
-          flutter build apk --release
-          cp build/app/outputs/flutter-apk/app-release.apk ChargeMeter-release.apk
+          if [ -n "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.RELEASE_KEYSTORE_BASE64 }}" | base64 -d > "$RUNNER_TEMP/release.jks"
+            echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=${{ secrets.RELEASE_STORE_PASSWORD }}" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=${{ secrets.RELEASE_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=${{ secrets.RELEASE_KEY_PASSWORD }}" >> "$GITHUB_ENV"
+          else
+            KEY_PASS=$(openssl rand -base64 24 | tr -d '/+=')
+            keytool -genkeypair -v \
+              -keystore "$RUNNER_TEMP/release.jks" \
+              -storetype PKCS12 \
+              -alias chargemeter \
+              -keyalg RSA \
+              -keysize 2048 \
+              -validity 9125 \
+              -storepass "$KEY_PASS" \
+              -keypass "$KEY_PASS" \
+              -dname "CN=ChargeMeter, OU=Mobile, O=mohidhafeez, L=Lahore, S=Punjab, C=PK"
+            echo "RELEASE_STORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+            echo "RELEASE_STORE_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_ALIAS=chargemeter" >> "$GITHUB_ENV"
+            echo "RELEASE_KEY_PASSWORD=$KEY_PASS" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build release APK
+        run: flutter build apk --release
+
+      - name: Align, verify v1+v2+v3 signatures
+        run: |
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
+          echo "Using build-tools: $BT"
+          "$BT/zipalign" -f -P 16 4 \
+            build/app/outputs/flutter-apk/app-release.apk \
+            ChargeMeter-aligned.apk
+          "$BT/apksigner" sign \
+            --ks "$RELEASE_STORE_FILE" \
+            --ks-pass "pass:$RELEASE_STORE_PASSWORD" \
+            --ks-key-alias "$RELEASE_KEY_ALIAS" \
+            --key-pass "pass:$RELEASE_KEY_PASSWORD" \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out ChargeMeter-release.apk \
+            ChargeMeter-aligned.apk
+          "$BT/zipalign" -c -P 16 4 ChargeMeter-release.apk
+          "$BT/apksigner" verify --min-sdk-version 21 --verbose --print-certs ChargeMeter-release.apk
+          "$BT/aapt2" dump badging ChargeMeter-release.apk | head -n 10
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
@@ -57,6 +102,7 @@ jobs:
         run: |
           TAG="${GITHUB_REF_NAME}"
           SHA=$(sha256sum ChargeMeter-release.apk | awk '{print $1}')
+          printf "Release **ChargeMeter %s**\n\n- Signed with a proper RSA-2048 release certificate using **v1 + v2 + v3** APK Signature Schemes (fixes *App not installed as package appears to be invalid* on Android 7–16)\n- 16 KB page-aligned native libraries\n- Targets Android 15 (API 35) for broad OEM installer compatibility (\`minSdk 24\`)\n\n**Install:** Uninstall any older ChargeMeter copy first, download \`ChargeMeter-release.apk\`, and install it.\n\nSHA-256: \`%s\`\n" "$TAG" "$SHA" > /tmp/release_notes.md
           gh release create "$TAG" ChargeMeter-release.apk \
             --title "ChargeMeter $TAG" \
-            --notes "Flutter Android app with a native home screen widget showing live charging current (mA), power (W), voltage, battery %, and temperature.\n\nSHA-256: \`$SHA\`"
+            --notes-file /tmp/release_notes.md
