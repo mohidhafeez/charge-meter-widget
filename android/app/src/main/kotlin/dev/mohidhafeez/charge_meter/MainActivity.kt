@@ -22,6 +22,17 @@ class MainActivity : FlutterActivity() {
         // Android 12+ background ForegroundServiceStartNotAllowedException.
         ChargeWidgetProvider.updateAllWidgets(this)
         ChargeMonitorService.syncWithState(this)
+        WidgetAlarmScheduler.sync(this)
+    }
+
+    override fun onStop() {
+        WidgetAlarmScheduler.sync(this)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        WidgetAlarmScheduler.sync(this)
+        super.onDestroy()
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -38,6 +49,7 @@ class MainActivity : FlutterActivity() {
                     "refreshWidget" -> {
                         val snapshot = ChargeWidgetProvider.updateAllWidgets(this)
                         ChargeMonitorService.syncWithState(this)
+                        WidgetAlarmScheduler.sync(this)
                         result.success(snapshot.toMap())
                     }
 
@@ -68,6 +80,7 @@ class MainActivity : FlutterActivity() {
                         ChargePrefs.save(this, updated)
                         val snapshot = ChargeWidgetProvider.updateAllWidgets(this)
                         ChargeMonitorService.syncWithState(this)
+                        WidgetAlarmScheduler.sync(this)
                         result.success(
                             mapOf(
                                 "settings" to updated.toMap(),
@@ -89,6 +102,7 @@ class MainActivity : FlutterActivity() {
                                 "canPin" to canPin,
                                 "monitorRunning" to ChargeMonitorService.isServiceRunning,
                                 "batteryOptimized" to isBatteryOptimized(),
+                                "exactAlarmAllowed" to WidgetAlarmScheduler.canScheduleExactAlarms(this),
                                 "lastServiceError" to ChargePrefs.getLastServiceError(this),
                             ),
                         )
@@ -105,6 +119,7 @@ class MainActivity : FlutterActivity() {
                     "requestNotificationPermission" -> {
                         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || hasNotificationPermission()) {
                             ChargeMonitorService.syncWithState(this)
+                            WidgetAlarmScheduler.sync(this)
                             result.success(true)
                         } else {
                             pendingPermissionResult = result
@@ -117,6 +132,11 @@ class MainActivity : FlutterActivity() {
 
                     "requestIgnoreBatteryOptimization" -> {
                         requestIgnoreBatteryOptimization()
+                        result.success(true)
+                    }
+
+                    "requestExactAlarmPermission" -> {
+                        requestExactAlarmPermission()
                         result.success(true)
                     }
 
@@ -147,6 +167,17 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun requestExactAlarmPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun hasNotificationPermission(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
         return checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
@@ -166,6 +197,7 @@ class MainActivity : FlutterActivity() {
             pendingPermissionResult = null
             if (granted) {
                 ChargeMonitorService.syncWithState(this)
+                WidgetAlarmScheduler.sync(this)
             }
         }
     }

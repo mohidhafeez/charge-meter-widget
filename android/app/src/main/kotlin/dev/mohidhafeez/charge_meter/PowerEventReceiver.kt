@@ -14,6 +14,7 @@ class PowerEventReceiver : BroadcastReceiver() {
             -> {
                 ChargeWidgetProvider.updateAllWidgets(context)
                 ChargeMonitorService.syncWithState(context)
+                WidgetAlarmScheduler.sync(context)
             }
         }
     }

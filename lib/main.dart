@@ -196,6 +196,12 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
     } catch (_) {}
   }
 
+  Future<void> _requestExactAlarms() async {
+    try {
+      await widget.bridge.requestExactAlarmPermission();
+    } catch (_) {}
+  }
+
   Future<void> _requestNotifications() async {
     try {
       final granted = await widget.bridge.requestNotificationPermission();
@@ -784,6 +790,14 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
             onPressed: _requestBatteryUnrestricted,
             icon: const Icon(Icons.battery_saver_rounded, size: 16),
             label: const Text('Allow Unrestricted Battery (prevent kill)'),
+          ),
+        ],
+        if (!_widgetStatus.exactAlarmAllowed && _settings.liveMonitorEnabled) ...[
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _requestExactAlarms,
+            icon: const Icon(Icons.alarm_rounded, size: 16),
+            label: const Text('Allow Exact Alarms (keep ticking when closed)'),
           ),
         ],
         if (_widgetStatus.lastServiceError != null &&

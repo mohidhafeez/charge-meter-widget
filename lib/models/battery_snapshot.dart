@@ -149,6 +149,7 @@ class WidgetStatus {
     required this.canPin,
     this.monitorRunning = false,
     this.batteryOptimized = false,
+    this.exactAlarmAllowed = true,
     this.lastServiceError,
   });
 
@@ -156,6 +157,7 @@ class WidgetStatus {
   final bool canPin;
   final bool monitorRunning;
   final bool batteryOptimized;
+  final bool exactAlarmAllowed;
   final String? lastServiceError;
 
   factory WidgetStatus.fromMap(Map<Object?, Object?> map) {
@@ -164,6 +166,7 @@ class WidgetStatus {
       canPin: (map['canPin'] as bool?) ?? false,
       monitorRunning: (map['monitorRunning'] as bool?) ?? false,
       batteryOptimized: (map['batteryOptimized'] as bool?) ?? false,
+      exactAlarmAllowed: (map['exactAlarmAllowed'] as bool?) ?? true,
       lastServiceError: map['lastServiceError'] as String?,
     );
   }

@@ -27,22 +27,43 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             updateSingleWidget(context, appWidgetManager, appWidgetId, snapshot)
         }
         ChargeMonitorService.syncWithState(context)
+        WidgetAlarmScheduler.sync(context)
     }
 
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         updateAllWidgets(context)
         ChargeMonitorService.syncWithState(context)
+        WidgetAlarmScheduler.sync(context)
     }
 
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         ChargeMonitorService.stop(context)
+        WidgetAlarmScheduler.cancel(context)
     }
 
     override fun onReceive(context: Context, intent: Intent) {
         super.onReceive(context, intent)
         when (intent.action) {
+            ACTION_ALARM_TICK -> {
+                updateAllWidgets(context)
+                if (!WidgetAlarmScheduler.shouldKeepUpdating(context)) {
+                    WidgetAlarmScheduler.cancel(context)
+                    return
+                }
+                if (!ChargeMonitorService.isServiceRunning) {
+                    // Best-effort service restart; even if Android 12+ blocks FGS start
+                    // in background, the next AlarmManager tick keeps the widget live.
+                    ChargeMonitorService.start(context)
+                }
+                if (ChargeMonitorService.isServiceRunning) {
+                    WidgetAlarmScheduler.scheduleWatchdog(context)
+                } else {
+                    WidgetAlarmScheduler.scheduleNextTick(context)
+                }
+            }
+
             ACTION_REFRESH,
             Intent.ACTION_POWER_CONNECTED,
             Intent.ACTION_POWER_DISCONNECTED,
@@ -51,12 +72,14 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             -> {
                 updateAllWidgets(context)
                 ChargeMonitorService.syncWithState(context)
+                WidgetAlarmScheduler.sync(context)
             }
         }
     }
 
     companion object {
         const val ACTION_REFRESH = "dev.mohidhafeez.charge_meter.ACTION_REFRESH_WIDGET"
+        const val ACTION_ALARM_TICK = "dev.mohidhafeez.charge_meter.ACTION_ALARM_TICK"
 
         fun hasWidgets(context: Context): Boolean = getWidgetIds(context).isNotEmpty()
 

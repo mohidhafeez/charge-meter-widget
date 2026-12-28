@@ -62,4 +62,8 @@ class ChargeBridge {
   Future<void> requestIgnoreBatteryOptimization() async {
     await _channel.invokeMethod<bool>('requestIgnoreBatteryOptimization');
   }
+
+  Future<void> requestExactAlarmPermission() async {
+    await _channel.invokeMethod<bool>('requestExactAlarmPermission');
+  }
 }

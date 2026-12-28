@@ -31,6 +31,7 @@ class ChargeMonitorService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     handler.removeCallbacks(tickRunnable)
+                    WidgetAlarmScheduler.scheduleNextTick(this@ChargeMonitorService)
                 }
 
                 Intent.ACTION_SCREEN_ON,
@@ -48,6 +49,7 @@ class ChargeMonitorService : Service() {
                     val plugged = BatteryStatsReader.isDevicePlugged(this@ChargeMonitorService)
                     if (!shouldRunFor(this@ChargeMonitorService, settings, plugged)) {
                         ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
+                        WidgetAlarmScheduler.cancel(this@ChargeMonitorService)
                         stopSelf()
                         return
                     }
@@ -64,6 +66,7 @@ class ChargeMonitorService : Service() {
             val plugged = BatteryStatsReader.isDevicePlugged(this@ChargeMonitorService)
             if (!shouldRunFor(this@ChargeMonitorService, settings, plugged)) {
                 ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
+                WidgetAlarmScheduler.cancel(this@ChargeMonitorService)
                 stopSelf()
                 return
             }
@@ -71,6 +74,8 @@ class ChargeMonitorService : Service() {
             if (isScreenInteractive) {
                 val snapshot = ChargeWidgetProvider.updateAllWidgets(this@ChargeMonitorService)
                 updateNotification(snapshot)
+                // Push watchdog alarm forward; if OEM kills this service, alarm takes over.
+                WidgetAlarmScheduler.scheduleWatchdog(this@ChargeMonitorService)
             }
 
             handler.removeCallbacks(this)
@@ -93,6 +98,7 @@ class ChargeMonitorService : Service() {
         if (intent?.action == ACTION_STOP) {
             val current = ChargePrefs.load(this)
             ChargePrefs.save(this, current.copy(liveMonitorEnabled = false))
+            WidgetAlarmScheduler.cancel(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -101,6 +107,7 @@ class ChargeMonitorService : Service() {
         val plugged = BatteryStatsReader.isDevicePlugged(this)
         if (!shouldRunFor(this, settings, plugged)) {
             ChargeWidgetProvider.updateAllWidgets(this)
+            WidgetAlarmScheduler.cancel(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -127,6 +134,8 @@ class ChargeMonitorService : Service() {
                 this,
                 e.message ?: e.javaClass.simpleName,
             )
+            // Keep updating the widget via AlarmManager even if foreground start is blocked.
+            WidgetAlarmScheduler.scheduleNextTick(this)
             stopSelf()
             return START_NOT_STICKY
         }
@@ -139,10 +148,27 @@ class ChargeMonitorService : Service() {
         return START_STICKY
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // App was swiped from Recents: immediately refresh widget and arm a fast
+        // AlarmManager tick so updates never freeze even if the OEM kills this service.
+        val appContext = applicationContext
+        if (WidgetAlarmScheduler.shouldKeepUpdating(appContext)) {
+            ChargeWidgetProvider.updateAllWidgets(appContext)
+            WidgetAlarmScheduler.scheduleNextTick(appContext, overrideDelayMs = 1_500L)
+        }
+    }
+
     override fun onDestroy() {
         isServiceRunning = false
         handler.removeCallbacks(tickRunnable)
         unregisterSystemReceiver()
+        // If user did not disable updates and widgets still exist, let AlarmManager take over.
+        if (WidgetAlarmScheduler.shouldKeepUpdating(applicationContext)) {
+            WidgetAlarmScheduler.scheduleNextTick(applicationContext, overrideDelayMs = 1_500L)
+        } else {
+            WidgetAlarmScheduler.cancel(applicationContext)
+        }
         super.onDestroy()
     }
 
@@ -152,8 +178,11 @@ class ChargeMonitorService : Service() {
         updateNotification(snapshot)
         handler.removeCallbacks(tickRunnable)
         if (isScreenInteractive) {
+            WidgetAlarmScheduler.scheduleWatchdog(this)
             val delayMs = if (immediate) 250L else settings.refreshIntervalSec.coerceIn(1, 30) * 1000L
             handler.postDelayed(tickRunnable, delayMs)
+        } else {
+            WidgetAlarmScheduler.scheduleNextTick(this)
         }
     }
 
@@ -175,7 +204,7 @@ class ChargeMonitorService : Service() {
             }
             receiverRegistered = true
         } catch (_: Exception) {
-            // Fallback polling still runs via Handler.
+            // Fallback polling still runs via Handler and AlarmManager watchdog.
         }
     }
 
@@ -295,8 +324,10 @@ class ChargeMonitorService : Service() {
             val isPlugged = BatteryStatsReader.isDevicePlugged(appContext)
             if (shouldRunFor(appContext, settings, isPlugged)) {
                 start(appContext)
+                WidgetAlarmScheduler.sync(appContext)
             } else {
                 stop(appContext)
+                WidgetAlarmScheduler.cancel(appContext)
             }
         }
 
@@ -316,6 +347,7 @@ class ChargeMonitorService : Service() {
                     context,
                     e.message ?: e.javaClass.simpleName,
                 )
+                WidgetAlarmScheduler.scheduleNextTick(context)
             }
         }
 

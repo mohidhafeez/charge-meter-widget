@@ -4,6 +4,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:label="ChargeMeter"
@@ -36,6 +37,7 @@
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="dev.mohidhafeez.charge_meter.ACTION_REFRESH_WIDGET" />
+                <action android:name="dev.mohidhafeez.charge_meter.ACTION_ALARM_TICK" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
@@ -58,6 +60,7 @@
         <service
             android:name=".ChargeMonitorService"
             android:exported="false"
+            android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
