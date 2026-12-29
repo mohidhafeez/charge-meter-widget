@@ -78,9 +78,11 @@ jobs:
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BT"
+          APK_NAME="BatteryMonitor-${GITHUB_REF_NAME}.apk"
+          echo "APK_NAME=$APK_NAME" >> "$GITHUB_ENV"
           "$BT/zipalign" -f -P 16 4 \
             build/app/outputs/flutter-apk/app-release.apk \
-            ChargeMeter-aligned.apk
+            BatteryMonitor-aligned.apk
           "$BT/apksigner" sign \
             --ks "$RELEASE_STORE_FILE" \
             --ks-pass "pass:$RELEASE_STORE_PASSWORD" \
@@ -89,17 +91,17 @@ jobs:
             --v1-signing-enabled true \
             --v2-signing-enabled true \
             --v3-signing-enabled true \
-            --out ChargeMeter-release.apk \
-            ChargeMeter-aligned.apk
-          "$BT/zipalign" -c -P 16 4 ChargeMeter-release.apk
-          "$BT/apksigner" verify --min-sdk-version 21 --verbose --print-certs ChargeMeter-release.apk
-          "$BT/aapt2" dump badging ChargeMeter-release.apk | head -n 10
+            --out "$APK_NAME" \
+            BatteryMonitor-aligned.apk
+          "$BT/zipalign" -c -P 16 4 "$APK_NAME"
+          "$BT/apksigner" verify --min-sdk-version 24 --verbose --print-certs "$APK_NAME"
+          "$BT/aapt2" dump badging "$APK_NAME" | head -n 15
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ChargeMeter-release-apk
-          path: ChargeMeter-release.apk
+          name: BatteryMonitor-release-apk
+          path: ${{ env.APK_NAME }}
 
       - name: Upload Play Store AAB artifact
         uses: actions/upload-artifact@v4
@@ -113,9 +115,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="${GITHUB_REF_NAME}"
-          SHA_APK=$(sha256sum ChargeMeter-release.apk | awk '{print $1}')
-          SHA_AAB=$(sha256sum BatteryMonitor-playstore.aab | awk '{print $1}')
-          printf "Release **Battery Monitor %s**\n\n- Redesigned emerald **Dark & Light** UI with 4 responsive tabs (**Home**, **History**, **Settings**, **About**)\n- Animated 3D glass liquid battery gauge, real charging speed history chart, and persisted session tracking\n- **Responsive home screen widget** (Compact 2×1, Standard 3×1, Large 4×2) with Dark/Glass/Light themes\n- Adaptive launcher icon + Google Play Store **AAB** bundle included\n- Signed with RSA-2048 release certificate (**v1 + v2 + v3**), 16 KB page aligned, \`targetSdk 35\`\n\nSHA-256 (APK): \`%s\`\nSHA-256 (AAB): \`%s\`\n" "$TAG" "$SHA_APK" "$SHA_AAB" > /tmp/release_notes.md
-          gh release create "$TAG" ChargeMeter-release.apk BatteryMonitor-playstore.aab \
+          AAB_NAME="BatteryMonitor-${TAG}-playstore.aab"
+          cp BatteryMonitor-playstore.aab "$AAB_NAME"
+          SHA_APK=$(sha256sum "$APK_NAME" | awk '{print $1}')
+          SHA_AAB=$(sha256sum "$AAB_NAME" | awk '{print $1}')
+          printf "Release **Battery Monitor %s**\n\n- Simplified adaptive icon background (solid emerald vector) + full legacy \`ic_launcher_round.png\` densities for maximum OEM package-installer compatibility\n- Versioned filename (\`%s\`) to prevent stale cached Downloads collisions\n- Signed with RSA-2048 release certificate (**v1 + v2 + v3**), 16 KB page aligned, \`targetSdk 35\`\n\n> **Important:** Uninstall any previous **ChargeMeter / Battery Monitor** copy before installing (until persistent GitHub signing secrets are added, each release uses a new CI signing key).\n\nSHA-256 (APK): \`%s\`\nSHA-256 (AAB): \`%s\`\n" "$TAG" "$APK_NAME" "$SHA_APK" "$SHA_AAB" > /tmp/release_notes.md
+          gh release create "$TAG" "$APK_NAME" "$AAB_NAME" \
             --title "Battery Monitor $TAG" \
             --notes-file /tmp/release_notes.md
