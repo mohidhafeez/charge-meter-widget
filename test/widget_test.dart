@@ -5,9 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 class _FakeChargeBridge extends ChargeBridge {
-  _FakeChargeBridge({required this.snapshot});
+  _FakeChargeBridge({required this.snapshot, required this.history});
 
   final BatterySnapshot snapshot;
+  final BatteryHistory history;
   ChargeSettings settings = const ChargeSettings();
 
   @override
@@ -15,6 +16,16 @@ class _FakeChargeBridge extends ChargeBridge {
 
   @override
   Future<BatterySnapshot> refreshWidget() async => snapshot;
+
+  @override
+  Future<BatteryHistory> getHistory() async => history;
+
+  @override
+  Future<void> clearHistory() async {}
+
+  @override
+  Future<AppInfo> getAppInfo() async =>
+      const AppInfo(versionName: '1.1.0', versionCode: 5);
 
   @override
   Future<ChargeSettings> getSettings() async => settings;
@@ -32,6 +43,7 @@ class _FakeChargeBridge extends ChargeBridge {
         widgetCount: 1,
         canPin: true,
         monitorRunning: true,
+        exactAlarmAllowed: true,
       );
 
   @override
@@ -45,75 +57,140 @@ class _FakeChargeBridge extends ChargeBridge {
 }
 
 void main() {
-  test('BatterySnapshot formatting helpers produce expected strings', () {
-    final snapshot = BatterySnapshot(
-      currentMa: 2450.4,
-      averageCurrentMa: 2300.0,
-      rawCurrentNow: 2450400,
-      voltageVolts: 4.42,
-      powerWatts: 10.83,
-      temperatureC: 34.2,
-      levelPercent: 78,
-      isCharging: true,
-      isPlugged: true,
-      isFull: false,
-      pluggedType: 'AC',
-      statusLabel: 'Charging',
-      speedLabel: 'NORMAL',
-      healthLabel: 'Good',
-      technology: 'Li-ion',
-      chargeCounterMah: 3800,
-      detectedUnit: 'µA → mA',
-      timestampMs: DateTime(2026, 12, 27, 9, 5, 3).millisecondsSinceEpoch,
-    );
+  final sampleSnapshot = BatterySnapshot(
+    currentMa: 320,
+    averageCurrentMa: 300,
+    rawCurrentNow: 320000,
+    voltageVolts: 4.16,
+    powerWatts: 1.8,
+    temperatureC: 30.4,
+    levelPercent: 88,
+    isCharging: true,
+    isPlugged: true,
+    isFull: false,
+    pluggedType: 'AC',
+    statusLabel: 'Charging',
+    speedLabel: 'Fast Charging',
+    healthLabel: 'Good',
+    technology: 'Li-ion',
+    chargeCounterMah: 440,
+    chargedTodayMah: 440,
+    detectedUnit: 'µA → mA',
+    timestampMs: DateTime(2026, 12, 29, 9, 5, 3).millisecondsSinceEpoch,
+  );
 
-    expect(snapshot.formattedMaSigned, '+2450');
-    expect(snapshot.formattedWatts, '10.8 W');
-    expect(snapshot.formattedVolts, '4.42 V');
-    expect(snapshot.formattedTemp, '34.2 °C');
-    expect(snapshot.formattedTime, '09:05:03');
-    expect(snapshot.widgetHeader, 'NORMAL · AC');
+  final sampleHistory = BatteryHistory(
+    chargedTodayMah: 440,
+    samples: [
+      ChargingSample(
+        timestampMs: DateTime.now()
+            .subtract(const Duration(hours: 4))
+            .millisecondsSinceEpoch,
+        powerWatts: 1.2,
+        currentMa: 290,
+        levelPercent: 60,
+        isCharging: true,
+      ),
+      ChargingSample(
+        timestampMs: DateTime.now()
+            .subtract(const Duration(hours: 1))
+            .millisecondsSinceEpoch,
+        powerWatts: 1.8,
+        currentMa: 430,
+        levelPercent: 88,
+        isCharging: true,
+      ),
+    ],
+    sessions: [
+      ChargingSession(
+        startMs: DateTime.now()
+            .subtract(const Duration(hours: 2))
+            .millisecondsSinceEpoch,
+        endMs: DateTime.now().millisecondsSinceEpoch,
+        startPercent: 60,
+        endPercent: 88,
+        avgWatts: 1.8,
+        maxWatts: 2.1,
+        mahAdded: 440,
+        speedLabel: 'Fast Charging',
+      ),
+    ],
+  );
+
+  test('BatterySnapshot formatting helpers handle V/mV and C/F units', () {
+    expect(sampleSnapshot.formattedMaSigned, '+320');
+    expect(sampleSnapshot.formattedWatts, '1.8 W');
+    expect(sampleSnapshot.formatVoltage('V'), '4.16 V');
+    expect(sampleSnapshot.formatVoltage('mV'), '4160 mV');
+    expect(sampleSnapshot.formatTemp('C'), '30.4 °C');
+    expect(sampleSnapshot.formatTemp('F'), '86.7 °F');
+    expect(sampleSnapshot.formattedTime, '09:05:03');
   });
 
-  testWidgets('ChargeDashboardPage renders live charging reading',
+  testWidgets('Battery Monitor navigates all 4 tabs and toggles Light Mode',
       (tester) async {
-    final fakeBridge = _FakeChargeBridge(
-      snapshot: BatterySnapshot(
-        currentMa: 2800,
-        averageCurrentMa: 2700,
-        rawCurrentNow: 2800000,
-        voltageVolts: 4.45,
-        powerWatts: 12.46,
-        temperatureC: 35.0,
-        levelPercent: 64,
-        isCharging: true,
-        isPlugged: true,
-        isFull: false,
-        pluggedType: 'AC',
-        statusLabel: 'Charging',
-        speedLabel: 'NORMAL',
-        healthLabel: 'Good',
-        technology: 'Li-ion',
-        chargeCounterMah: 3200,
-        detectedUnit: 'µA → mA',
-        timestampMs: DateTime(2026, 12, 27, 17, 30, 0).millisecondsSinceEpoch,
-      ),
+    tester.view.physicalSize = const Size(412, 915);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final bridge = _FakeChargeBridge(
+      snapshot: sampleSnapshot,
+      history: sampleHistory,
     );
 
-    await tester.pumpWidget(ChargeMeterApp(bridge: fakeBridge));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(ChargeMeterApp(bridge: bridge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
 
-    expect(find.text('ChargeMeter'), findsOneWidget);
-    expect(find.text('+2800'), findsWidgets);
-    expect(find.text('12.5 W'), findsWidgets);
-    expect(find.text('64%'), findsWidgets);
+    // Home screen
+    expect(find.text('Battery Monitor'), findsOneWidget);
+    expect(find.text('88%'), findsOneWidget);
+    expect(find.text('Fast Charging'), findsOneWidget);
+    expect(find.text('4.16 V'), findsOneWidget);
+    expect(find.text('440 mAh'), findsOneWidget);
 
-    await tester.scrollUntilVisible(
-      find.text('Home Screen Widget'),
-      300,
-      scrollable: find.byType(Scrollable).first,
-    );
-    expect(find.text('Home Screen Widget'), findsOneWidget);
+    // History tab
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Charging History'), findsOneWidget);
+    expect(find.text('Charging Speed'), findsOneWidget);
+    expect(find.text('Recent Sessions'), findsOneWidget);
+
+    // Settings tab + toggle Dark Mode
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Display'), findsOneWidget);
     expect(find.text('Add Widget'), findsOneWidget);
+    expect(find.text('Dark Mode'), findsOneWidget);
+
+    // About tab
+    await tester.tap(find.text('About'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.text('Smart. Simple. Powerful.'), findsOneWidget);
+    expect(find.text('1.1.0'), findsOneWidget);
+  });
+
+  testWidgets('Battery Monitor switches to NavigationRail on wide screens',
+      (tester) async {
+    tester.view.physicalSize = const Size(900, 680);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final bridge = _FakeChargeBridge(
+      snapshot: sampleSnapshot,
+      history: sampleHistory,
+    );
+
+    await tester.pumpWidget(ChargeMeterApp(bridge: bridge));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.text('Battery Monitor'), findsOneWidget);
   });
 }

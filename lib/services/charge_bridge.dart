@@ -17,6 +17,20 @@ class ChargeBridge {
     return BatterySnapshot.fromMap(map ?? const {});
   }
 
+  Future<BatteryHistory> getHistory() async {
+    final map = await _channel.invokeMapMethod<Object?, Object?>('getHistory');
+    return BatteryHistory.fromMap(map ?? const {});
+  }
+
+  Future<void> clearHistory() async {
+    await _channel.invokeMethod<bool>('clearHistory');
+  }
+
+  Future<AppInfo> getAppInfo() async {
+    final map = await _channel.invokeMapMethod<Object?, Object?>('getAppInfo');
+    return AppInfo.fromMap(map ?? const {});
+  }
+
   Future<ChargeSettings> getSettings() async {
     final map = await _channel.invokeMapMethod<Object?, Object?>('getSettings');
     return ChargeSettings.fromMap(map ?? const {});

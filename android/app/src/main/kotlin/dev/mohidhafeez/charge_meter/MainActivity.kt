@@ -18,8 +18,6 @@ class MainActivity : FlutterActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Starting the foreground monitor while the activity is visible avoids
-        // Android 12+ background ForegroundServiceStartNotAllowedException.
         ChargeWidgetProvider.updateAllWidgets(this)
         ChargeMonitorService.syncWithState(this)
         WidgetAlarmScheduler.sync(this)
@@ -53,6 +51,32 @@ class MainActivity : FlutterActivity() {
                         result.success(snapshot.toMap())
                     }
 
+                    "getHistory" -> {
+                        result.success(ChargeHistoryStore.getHistoryMap(this))
+                    }
+
+                    "clearHistory" -> {
+                        ChargeHistoryStore.clear(this)
+                        result.success(true)
+                    }
+
+                    "getAppInfo" -> {
+                        val info = packageManager.getPackageInfo(packageName, 0)
+                        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                            info.longVersionCode
+                        } else {
+                            @Suppress("DEPRECATION")
+                            info.versionCode.toLong()
+                        }
+                        result.success(
+                            mapOf(
+                                "versionName" to (info.versionName ?: "1.1.0"),
+                                "versionCode" to versionCode,
+                                "packageName" to packageName,
+                            ),
+                        )
+                    }
+
                     "getSettings" -> {
                         result.success(ChargePrefs.load(this).toMap())
                     }
@@ -70,6 +94,10 @@ class MainActivity : FlutterActivity() {
                                 ?: current.refreshIntervalSec,
                             widgetTheme = call.argument<String>("widgetTheme")
                                 ?: current.widgetTheme,
+                            darkMode = call.argument<Boolean>("darkMode") ?: current.darkMode,
+                            tempUnit = call.argument<String>("tempUnit") ?: current.tempUnit,
+                            voltageUnit = call.argument<String>("voltageUnit")
+                                ?: current.voltageUnit,
                         )
                         if (updated.unitMode != ChargeSettings.UNIT_AUTO) {
                             ChargePrefs.setObservedMicroAmps(

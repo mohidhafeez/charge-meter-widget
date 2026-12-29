@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.os.Build
+import android.os.Bundle
 import android.widget.RemoteViews
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -28,6 +29,17 @@ class ChargeWidgetProvider : AppWidgetProvider() {
         }
         ChargeMonitorService.syncWithState(context)
         WidgetAlarmScheduler.sync(context)
+    }
+
+    override fun onAppWidgetOptionsChanged(
+        context: Context,
+        appWidgetManager: AppWidgetManager,
+        appWidgetId: Int,
+        newOptions: Bundle,
+    ) {
+        super.onAppWidgetOptionsChanged(context, appWidgetManager, appWidgetId, newOptions)
+        val snapshot = BatteryStatsReader.read(context)
+        updateSingleWidget(context, appWidgetManager, appWidgetId, snapshot, newOptions)
     }
 
     override fun onEnabled(context: Context) {
@@ -53,8 +65,6 @@ class ChargeWidgetProvider : AppWidgetProvider() {
                     return
                 }
                 if (!ChargeMonitorService.isServiceRunning) {
-                    // Best-effort service restart; even if Android 12+ blocks FGS start
-                    // in background, the next AlarmManager tick keeps the widget live.
                     ChargeMonitorService.start(context)
                 }
                 if (ChargeMonitorService.isServiceRunning) {
@@ -108,14 +118,36 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             return manager.requestPinAppWidget(provider, null, null)
         }
 
+        private enum class WidgetSize { COMPACT, STANDARD, LARGE }
+
+        private fun classifySize(options: Bundle?): WidgetSize {
+            if (options == null) return WidgetSize.STANDARD
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 180)
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 84)
+            return when {
+                minW < 160 || minH < 68 -> WidgetSize.COMPACT
+                minW >= 240 && minH >= 115 -> WidgetSize.LARGE
+                else -> WidgetSize.STANDARD
+            }
+        }
+
         private fun updateSingleWidget(
             context: Context,
             appWidgetManager: AppWidgetManager,
             appWidgetId: Int,
             snapshot: BatterySnapshot,
+            providedOptions: Bundle? = null,
         ) {
             val settings = ChargePrefs.load(context)
-            val views = RemoteViews(context.packageName, R.layout.widget_charge_meter)
+            val options = providedOptions ?: appWidgetManager.getAppWidgetOptions(appWidgetId)
+            val size = classifySize(options)
+
+            val layoutRes = when (size) {
+                WidgetSize.COMPACT -> R.layout.widget_charge_compact
+                WidgetSize.LARGE -> R.layout.widget_charge_large
+                WidgetSize.STANDARD -> R.layout.widget_charge_meter
+            }
+            val views = RemoteViews(context.packageName, layoutRes)
 
             val bgRes = when (settings.widgetTheme) {
                 ChargeSettings.THEME_LIGHT -> R.drawable.widget_bg_light
@@ -125,15 +157,17 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             views.setInt(R.id.widget_root, "setBackgroundResource", bgRes)
 
             val isLight = settings.widgetTheme == ChargeSettings.THEME_LIGHT
-            val primaryText = if (isLight) Color.parseColor("#0F172A") else Color.parseColor("#F8FAFC")
-            val secondaryText = if (isLight) Color.parseColor("#475569") else Color.parseColor("#94A3B8")
+            val primaryText = if (isLight) Color.parseColor("#0B1F14") else Color.parseColor("#F1FBF5")
+            val secondaryText = if (isLight) Color.parseColor("#4B6356") else Color.parseColor("#8CA697")
 
             val accentColor = when {
                 snapshot.isFull && snapshot.isPlugged -> Color.parseColor("#38BDF8")
-                snapshot.isCharging && snapshot.powerWatts >= 15.0 -> Color.parseColor("#10B981")
-                snapshot.isCharging && snapshot.powerWatts >= 7.5 -> Color.parseColor("#22D3EE")
+                snapshot.isCharging && snapshot.powerWatts >= 15.0 ->
+                    if (isLight) Color.parseColor("#15803D") else Color.parseColor("#22C55E")
+                snapshot.isCharging && snapshot.powerWatts >= 7.5 ->
+                    if (isLight) Color.parseColor("#16A34A") else Color.parseColor("#4ADE80")
                 snapshot.isCharging -> Color.parseColor("#F59E0B")
-                else -> Color.parseColor("#FB7185")
+                else -> if (isLight) Color.parseColor("#E11D48") else Color.parseColor("#FB7185")
             }
 
             val maRounded = snapshot.currentMa.roundToInt()
@@ -144,42 +178,76 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             }
 
             val wattsText = String.format(Locale.US, "%.1f W", abs(snapshot.powerWatts))
-            val voltsText = String.format(Locale.US, "%.2f V", snapshot.voltageVolts)
-            val tempText = String.format(Locale.US, "%.1f°C", snapshot.temperatureC)
+            val voltsText = if (settings.voltageUnit == ChargeSettings.VOLT_MV) {
+                "${(snapshot.voltageVolts * 1000.0).roundToInt()} mV"
+            } else {
+                String.format(Locale.US, "%.2f V", snapshot.voltageVolts)
+            }
+            val tempText = if (settings.tempUnit == ChargeSettings.TEMP_F) {
+                String.format(Locale.US, "%.1f°F", (snapshot.temperatureC * 9.0 / 5.0) + 32.0)
+            } else {
+                String.format(Locale.US, "%.1f°C", snapshot.temperatureC)
+            }
             val percentText = "${snapshot.levelPercent}%"
-            val timeFormat = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
-            val updatedText = timeFormat.format(Date(snapshot.timestampMs))
+            val timePattern = if (size == WidgetSize.COMPACT) "HH:mm" else "HH:mm:ss"
+            val updatedText = SimpleDateFormat(timePattern, Locale.getDefault())
+                .format(Date(snapshot.timestampMs))
 
             val headerStatus = if (snapshot.isPlugged) {
-                "${snapshot.speedLabel} · ${snapshot.pluggedType}"
+                "${snapshot.speedLabel.uppercase(Locale.getDefault())} · ${snapshot.pluggedType}"
             } else {
                 snapshot.statusLabel.uppercase(Locale.getDefault())
             }
-
-            views.setTextViewText(R.id.widget_status, headerStatus)
-            views.setTextColor(R.id.widget_status, accentColor)
 
             views.setTextViewText(R.id.widget_ma_value, maText)
             views.setTextColor(R.id.widget_ma_value, accentColor)
             views.setTextColor(R.id.widget_ma_unit, secondaryText)
 
             views.setTextViewText(R.id.widget_watts, wattsText)
-            views.setTextColor(R.id.widget_watts, primaryText)
+            views.setTextColor(
+                R.id.widget_watts,
+                if (size == WidgetSize.LARGE) secondaryText else primaryText,
+            )
 
             views.setTextViewText(R.id.widget_percent, percentText)
             views.setTextColor(R.id.widget_percent, primaryText)
 
-            views.setTextViewText(R.id.widget_meta, "$voltsText  ·  $tempText")
-            views.setTextColor(R.id.widget_meta, secondaryText)
-
             views.setTextViewText(R.id.widget_updated, updatedText)
             views.setTextColor(R.id.widget_updated, secondaryText)
 
-            views.setProgressBar(R.id.widget_battery_bar, 100, snapshot.levelPercent, false)
             views.setInt(R.id.widget_bolt_icon, "setColorFilter", accentColor)
             views.setInt(R.id.widget_refresh_btn, "setColorFilter", secondaryText)
 
-            // Open app on widget body click
+            if (size == WidgetSize.STANDARD || size == WidgetSize.LARGE) {
+                views.setTextViewText(R.id.widget_status, headerStatus)
+                views.setTextColor(R.id.widget_status, accentColor)
+                views.setProgressBar(R.id.widget_battery_bar, 100, snapshot.levelPercent, false)
+            }
+
+            if (size == WidgetSize.STANDARD) {
+                views.setTextViewText(R.id.widget_meta, "$voltsText  ·  $tempText")
+                views.setTextColor(R.id.widget_meta, secondaryText)
+            }
+
+            if (size == WidgetSize.LARGE) {
+                val tileBg = if (isLight) R.drawable.widget_tile_light else R.drawable.widget_tile_dark
+                views.setInt(R.id.widget_tile_1, "setBackgroundResource", tileBg)
+                views.setInt(R.id.widget_tile_2, "setBackgroundResource", tileBg)
+                views.setInt(R.id.widget_tile_3, "setBackgroundResource", tileBg)
+
+                views.setTextColor(R.id.widget_volts_label, secondaryText)
+                views.setTextViewText(R.id.widget_volts_value, voltsText)
+                views.setTextColor(R.id.widget_volts_value, primaryText)
+
+                views.setTextColor(R.id.widget_temp_label, secondaryText)
+                views.setTextViewText(R.id.widget_temp_value, tempText)
+                views.setTextColor(R.id.widget_temp_value, primaryText)
+
+                views.setTextColor(R.id.widget_health_label, secondaryText)
+                views.setTextViewText(R.id.widget_health_value, snapshot.healthLabel)
+                views.setTextColor(R.id.widget_health_value, primaryText)
+            }
+
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
@@ -191,7 +259,6 @@ class ChargeWidgetProvider : AppWidgetProvider() {
             )
             views.setOnClickPendingIntent(R.id.widget_root, openAppPending)
 
-            // Manual refresh on refresh button click
             val refreshIntent = Intent(context, ChargeWidgetProvider::class.java).apply {
                 action = ACTION_REFRESH
             }

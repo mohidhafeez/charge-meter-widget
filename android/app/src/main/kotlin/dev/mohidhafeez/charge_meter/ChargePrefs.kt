@@ -10,6 +10,9 @@ data class ChargeSettings(
     val monitorMode: String = MODE_ALWAYS,
     val refreshIntervalSec: Int = 2,
     val widgetTheme: String = THEME_DARK,
+    val darkMode: Boolean = true,
+    val tempUnit: String = TEMP_C,
+    val voltageUnit: String = VOLT_V,
 ) {
     fun toMap(): Map<String, Any> = mapOf(
         "unitMode" to unitMode,
@@ -18,6 +21,9 @@ data class ChargeSettings(
         "monitorMode" to monitorMode,
         "refreshIntervalSec" to refreshIntervalSec,
         "widgetTheme" to widgetTheme,
+        "darkMode" to darkMode,
+        "tempUnit" to tempUnit,
+        "voltageUnit" to voltageUnit,
     )
 
     companion object {
@@ -35,6 +41,12 @@ data class ChargeSettings(
         const val THEME_DARK = "dark"
         const val THEME_GLASS = "glass"
         const val THEME_LIGHT = "light"
+
+        const val TEMP_C = "C"
+        const val TEMP_F = "F"
+
+        const val VOLT_V = "V"
+        const val VOLT_MV = "mV"
     }
 }
 
@@ -46,6 +58,9 @@ object ChargePrefs {
     private const val KEY_MONITOR_MODE = "monitor_mode"
     private const val KEY_REFRESH_INTERVAL = "refresh_interval_sec"
     private const val KEY_WIDGET_THEME = "widget_theme"
+    private const val KEY_DARK_MODE = "dark_mode"
+    private const val KEY_TEMP_UNIT = "temp_unit"
+    private const val KEY_VOLTAGE_UNIT = "voltage_unit"
     private const val KEY_OBSERVED_UA = "observed_micro_amps"
     private const val KEY_LAST_CURRENT_MA = "last_current_ma"
     private const val KEY_LAST_POWER_W = "last_power_w"
@@ -67,6 +82,11 @@ object ChargePrefs {
             refreshIntervalSec = p.getInt(KEY_REFRESH_INTERVAL, 2).coerceIn(1, 30),
             widgetTheme = p.getString(KEY_WIDGET_THEME, ChargeSettings.THEME_DARK)
                 ?: ChargeSettings.THEME_DARK,
+            darkMode = p.getBoolean(KEY_DARK_MODE, true),
+            tempUnit = p.getString(KEY_TEMP_UNIT, ChargeSettings.TEMP_C)
+                ?: ChargeSettings.TEMP_C,
+            voltageUnit = p.getString(KEY_VOLTAGE_UNIT, ChargeSettings.VOLT_V)
+                ?: ChargeSettings.VOLT_V,
         )
     }
 
@@ -78,6 +98,9 @@ object ChargePrefs {
             .putString(KEY_MONITOR_MODE, settings.monitorMode)
             .putInt(KEY_REFRESH_INTERVAL, settings.refreshIntervalSec.coerceIn(1, 30))
             .putString(KEY_WIDGET_THEME, settings.widgetTheme)
+            .putBoolean(KEY_DARK_MODE, settings.darkMode)
+            .putString(KEY_TEMP_UNIT, settings.tempUnit)
+            .putString(KEY_VOLTAGE_UNIT, settings.voltageUnit)
             .apply()
     }
 

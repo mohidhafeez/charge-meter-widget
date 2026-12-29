@@ -23,6 +23,7 @@ data class BatterySnapshot(
     val healthLabel: String,
     val technology: String,
     val chargeCounterMah: Int?,
+    val chargedTodayMah: Int,
     val detectedUnit: String,
     val timestampMs: Long,
 ) {
@@ -43,6 +44,7 @@ data class BatterySnapshot(
         "healthLabel" to healthLabel,
         "technology" to technology,
         "chargeCounterMah" to chargeCounterMah,
+        "chargedTodayMah" to chargedTodayMah,
         "detectedUnit" to detectedUnit,
         "timestampMs" to timestampMs,
     )
@@ -146,13 +148,13 @@ object BatteryStatsReader {
         }
 
         val speedLabel = when {
-            isFull && isPlugged -> "FULL"
-            !isCharging -> "ON BATTERY"
-            powerWatts >= 25.0 -> "SUPER FAST"
-            powerWatts >= 15.0 -> "FAST CHARGE"
-            powerWatts >= 7.5 -> "NORMAL"
-            abs(currentMa) > 0.0 -> "SLOW"
-            else -> "CHARGING"
+            isFull && isPlugged -> "Full"
+            !isCharging -> "On Battery"
+            powerWatts >= 25.0 -> "Super Fast"
+            powerWatts >= 15.0 -> "Fast Charging"
+            powerWatts >= 7.5 -> "Normal Charging"
+            abs(currentMa) > 0.0 -> "Slow Charging"
+            else -> "Charging"
         }
 
         val healthLabel = when (health) {
@@ -173,9 +175,10 @@ object BatteryStatsReader {
             null
         }
 
+        val now = System.currentTimeMillis()
         ChargePrefs.saveLastReading(appContext, currentMa, powerWatts)
 
-        return BatterySnapshot(
+        val preliminary = BatterySnapshot(
             currentMa = currentMa,
             averageCurrentMa = avgCurrentMa,
             rawCurrentNow = validRawNow,
@@ -192,9 +195,12 @@ object BatteryStatsReader {
             healthLabel = healthLabel,
             technology = technology.ifBlank { "Li-ion" },
             chargeCounterMah = chargeCounterMah,
+            chargedTodayMah = 0,
             detectedUnit = if (isMicroAmps) "µA → mA" else "mA",
-            timestampMs = System.currentTimeMillis(),
+            timestampMs = now,
         )
+        val todayMah = ChargeHistoryStore.record(appContext, preliminary)
+        return preliminary.copy(chargedTodayMah = todayMah)
     }
 
     private fun normalizeSign(

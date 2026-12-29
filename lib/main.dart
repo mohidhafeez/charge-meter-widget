@@ -1,65 +1,41 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'models/battery_snapshot.dart';
+import 'screens/about_screen.dart';
+import 'screens/history_screen.dart';
+import 'screens/home_screen.dart';
+import 'screens/settings_screen.dart';
 import 'services/charge_bridge.dart';
-import 'widgets/current_sparkline.dart';
+import 'theme/app_palette.dart';
 import 'widgets/widget_preview_card.dart';
 
 void main() {
   runApp(const ChargeMeterApp());
 }
 
-class ChargeMeterApp extends StatelessWidget {
+class ChargeMeterApp extends StatefulWidget {
   const ChargeMeterApp({super.key, this.bridge});
 
   final ChargeBridge? bridge;
 
   @override
-  Widget build(BuildContext context) {
-    final baseTheme = ThemeData(
-      brightness: Brightness.dark,
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: const Color(0xFF10B981),
-        brightness: Brightness.dark,
-        surface: const Color(0xFF0B1220),
-      ),
-      scaffoldBackgroundColor: const Color(0xFF060B16),
-      useMaterial3: true,
-    );
-
-    return MaterialApp(
-      title: 'ChargeMeter',
-      debugShowCheckedModeBanner: false,
-      theme: baseTheme,
-      home: ChargeDashboardPage(bridge: bridge ?? ChargeBridge()),
-    );
-  }
+  State<ChargeMeterApp> createState() => _ChargeMeterAppState();
 }
 
-class ChargeDashboardPage extends StatefulWidget {
-  const ChargeDashboardPage({super.key, required this.bridge});
-
-  final ChargeBridge bridge;
-
-  @override
-  State<ChargeDashboardPage> createState() => _ChargeDashboardPageState();
-}
-
-class _ChargeDashboardPageState extends State<ChargeDashboardPage>
+class _ChargeMeterAppState extends State<ChargeMeterApp>
     with WidgetsBindingObserver {
+  late final ChargeBridge _bridge = widget.bridge ?? ChargeBridge();
+
+  int _tabIndex = 0;
   BatterySnapshot? _snapshot;
+  BatteryHistory _history = const BatteryHistory();
+  AppInfo _appInfo = const AppInfo();
   ChargeSettings _settings = const ChargeSettings();
   WidgetStatus _widgetStatus = const WidgetStatus(widgetCount: 0, canPin: false);
   bool _hasNotifPermission = true;
   bool _loading = true;
-  String? _statusMessage;
-
-  final List<double> _historyMa = [];
-  double? _peakMa;
-  double? _minMa;
   Timer? _pollTimer;
 
   @override
@@ -89,30 +65,26 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
   Future<void> _initialize() async {
     try {
       final results = await Future.wait([
-        widget.bridge.getSettings(),
-        widget.bridge.getSnapshot(),
-        widget.bridge.getWidgetStatus(),
-        widget.bridge.hasNotificationPermission(),
+        _bridge.getSettings(),
+        _bridge.getSnapshot(),
+        _bridge.getWidgetStatus(),
+        _bridge.hasNotificationPermission(),
+        _bridge.getHistory(),
+        _bridge.getAppInfo(),
       ]);
       if (!mounted) return;
-      final loadedSettings = results[0] as ChargeSettings;
-      final loadedSnapshot = results[1] as BatterySnapshot;
-      final loadedWidgetStatus = results[2] as WidgetStatus;
-      final hasPerm = results[3] as bool;
-
       setState(() {
-        _settings = loadedSettings;
-        _widgetStatus = loadedWidgetStatus;
-        _hasNotifPermission = hasPerm;
+        _settings = results[0] as ChargeSettings;
+        _snapshot = results[1] as BatterySnapshot;
+        _widgetStatus = results[2] as WidgetStatus;
+        _hasNotifPermission = results[3] as bool;
+        _history = results[4] as BatteryHistory;
+        _appInfo = results[5] as AppInfo;
         _loading = false;
-        _recordSnapshot(loadedSnapshot);
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _statusMessage = 'Running without native Android battery sensor.';
-      });
+      setState(() => _loading = false);
     }
     _restartPolling();
   }
@@ -125,856 +97,490 @@ class _ChargeDashboardPageState extends State<ChargeDashboardPage>
     );
   }
 
-  void _recordSnapshot(BatterySnapshot snap) {
-    _snapshot = snap;
-    final val = snap.currentMa;
-    _historyMa.add(val);
-    if (_historyMa.length > 60) {
-      _historyMa.removeAt(0);
-    }
-    final absVal = val.abs();
-    _peakMa = _peakMa == null ? absVal : math.max(_peakMa!, absVal);
-    _minMa = _minMa == null ? absVal : math.min(_minMa!, absVal);
-  }
-
   Future<void> _refreshAll({bool syncWidget = true}) async {
     try {
       final snap = syncWidget
-          ? await widget.bridge.refreshWidget()
-          : await widget.bridge.getSnapshot();
-      final ws = await widget.bridge.getWidgetStatus();
-      final hasPerm = await widget.bridge.hasNotificationPermission();
+          ? await _bridge.refreshWidget()
+          : await _bridge.getSnapshot();
+      final ws = await _bridge.getWidgetStatus();
+      final hasPerm = await _bridge.hasNotificationPermission();
+      final hist = await _bridge.getHistory();
       if (!mounted) return;
       setState(() {
-        _recordSnapshot(snap);
+        _snapshot = snap;
         _widgetStatus = ws;
         _hasNotifPermission = hasPerm;
-        if (syncWidget) {
-          _statusMessage = 'Widget refreshed (${snap.formattedTime})';
-        }
+        _history = hist;
       });
     } catch (_) {
-      // Ignore transient errors during polling
+      // Ignore transient polling errors
     }
   }
 
   Future<void> _saveSettings(ChargeSettings next) async {
-    setState(() {
-      _settings = next;
-    });
+    setState(() => _settings = next);
     _restartPolling();
     try {
-      final result = await widget.bridge.updateSettings(next);
-      final ws = await widget.bridge.getWidgetStatus();
+      final result = await _bridge.updateSettings(next);
+      final ws = await _bridge.getWidgetStatus();
       if (!mounted) return;
       setState(() {
         _settings = result.settings;
+        _snapshot = result.snapshot;
         _widgetStatus = ws;
-        _recordSnapshot(result.snapshot);
       });
-    } catch (_) {
-      // Keep optimistic state in UI
-    }
+    } catch (_) {}
   }
 
   Future<void> _toggleLiveMonitor(bool enabled) async {
     if (enabled && !_hasNotifPermission) {
-      try {
-        final granted = await widget.bridge.requestNotificationPermission();
-        if (!mounted) return;
-        setState(() {
-          _hasNotifPermission = granted;
-        });
-      } catch (_) {}
+      await _requestNotifications();
     }
     await _saveSettings(_settings.copyWith(liveMonitorEnabled: enabled));
   }
 
+  Future<void> _requestNotifications() async {
+    try {
+      final granted = await _bridge.requestNotificationPermission();
+      if (!mounted) return;
+      setState(() => _hasNotifPermission = granted);
+      await _refreshAll(syncWidget: true);
+    } catch (_) {}
+  }
+
   Future<void> _requestBatteryUnrestricted() async {
     try {
-      await widget.bridge.requestIgnoreBatteryOptimization();
+      await _bridge.requestIgnoreBatteryOptimization();
     } catch (_) {}
   }
 
   Future<void> _requestExactAlarms() async {
     try {
-      await widget.bridge.requestExactAlarmPermission();
+      await _bridge.requestExactAlarmPermission();
     } catch (_) {}
   }
 
-  Future<void> _requestNotifications() async {
+  Future<void> _clearHistory() async {
     try {
-      final granted = await widget.bridge.requestNotificationPermission();
-      if (!mounted) return;
-      setState(() {
-        _hasNotifPermission = granted;
-      });
-      await _refreshAll(syncWidget: true);
+      await _bridge.clearHistory();
+      await _refreshAll(syncWidget: false);
     } catch (_) {}
   }
 
-  Future<void> _pinWidget() async {
+  Future<void> _pinWidget(BuildContext sheetContext) async {
     if (_settings.liveMonitorEnabled && !_hasNotifPermission) {
       await _requestNotifications();
     }
+    var requested = false;
     try {
-      final requested = await widget.bridge.requestPinWidget();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            requested
-                ? 'Confirm adding ChargeMeter on your home screen.'
-                : 'Long-press your home screen → Widgets → ChargeMeter.',
-          ),
+      requested = await _bridge.requestPinWidget();
+    } catch (_) {}
+    if (!sheetContext.mounted) return;
+    ScaffoldMessenger.of(sheetContext).showSnackBar(
+      SnackBar(
+        content: Text(
+          requested
+              ? 'Confirm adding Battery Monitor on your home screen.'
+              : 'Long-press your home screen → Widgets → Battery Monitor.',
         ),
-      );
-    } catch (_) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('Long-press your home screen → Widgets → ChargeMeter.'),
-        ),
-      );
-    }
-  }
-
-  Color _accentFor(BatterySnapshot? snap) {
-    if (snap == null) return const Color(0xFF10B981);
-    if (snap.isFull && snap.isPlugged) return const Color(0xFF38BDF8);
-    if (snap.isCharging && snap.powerWatts >= 15.0) {
-      return const Color(0xFF10B981);
-    }
-    if (snap.isCharging && snap.powerWatts >= 7.5) {
-      return const Color(0xFF22D3EE);
-    }
-    if (snap.isCharging) return const Color(0xFFF59E0B);
-    return const Color(0xFFFB7185);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final snap = _snapshot;
-    final accent = _accentFor(snap);
-    final avgAbs = _historyMa.isEmpty
-        ? 0.0
-        : _historyMa.map((v) => v.abs()).reduce((a, b) => a + b) /
-            _historyMa.length;
-
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        title: Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(6),
-              decoration: BoxDecoration(
-                color: accent.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: Icon(Icons.bolt_rounded, color: accent, size: 20),
-            ),
-            const SizedBox(width: 10),
-            const Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'ChargeMeter',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-                ),
-                Text(
-                  'Live charging current & widget',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                ),
-              ],
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh now & update widget',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: () => _refreshAll(syncWidget: true),
-          ),
-        ],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : RefreshIndicator(
-              onRefresh: () => _refreshAll(syncWidget: true),
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-                children: [
-                  if (_statusMessage != null)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        _statusMessage!,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          color: Color(0xFF94A3B8),
-                        ),
-                      ),
-                    ),
-                  _buildHeroCard(snap, accent),
-                  const SizedBox(height: 14),
-                  _buildSparklineCard(accent, avgAbs),
-                  const SizedBox(height: 14),
-                  _buildTelemetryGrid(snap, accent),
-                  const SizedBox(height: 20),
-                  _buildWidgetSection(snap, accent),
-                  const SizedBox(height: 20),
-                  _buildSettingsCard(accent),
-                  const SizedBox(height: 14),
-                  _buildTipCard(),
-                ],
-              ),
-            ),
     );
   }
 
-  Widget _buildHeroCard(BatterySnapshot? snap, Color accent) {
-    final maText = snap?.formattedMaSigned ?? '--';
-    final wattsText = snap?.formattedWatts ?? '-- W';
-    final statusText = snap?.widgetHeader ?? 'WAITING';
+  void _openWidgetSheet(BuildContext navContext) {
+    var previewSize = PreviewWidgetSize.standard;
+    showModalBottomSheet<void>(
+      context: navContext,
+      isScrollControlled: true,
+      backgroundColor: AppPalette.of(_settings.darkMode).card,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final p = AppPalette.of(_settings.darkMode);
+            final snap = _snapshot ??
+                BatterySnapshot(
+                  currentMa: 1850,
+                  averageCurrentMa: 1750,
+                  rawCurrentNow: 1850000,
+                  voltageVolts: 4.16,
+                  powerWatts: 7.7,
+                  temperatureC: 30.4,
+                  levelPercent: 88,
+                  isCharging: true,
+                  isPlugged: true,
+                  isFull: false,
+                  pluggedType: 'AC',
+                  statusLabel: 'Charging',
+                  speedLabel: 'Fast Charging',
+                  healthLabel: 'Good',
+                  technology: 'Li-ion',
+                  chargeCounterMah: 440,
+                  chargedTodayMah: 440,
+                  detectedUnit: 'µA → mA',
+                  timestampMs: DateTime.now().millisecondsSinceEpoch,
+                );
+            final accent = snap.isCharging ? p.primary : p.danger;
 
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            accent.withValues(alpha: 0.18),
-            const Color(0xFF0F172A),
-          ],
-        ),
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: accent.withValues(alpha: 0.35)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Row(
+            return SafeArea(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
+                child: Column(
                   mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      snap?.isCharging == true
-                          ? Icons.bolt_rounded
-                          : Icons.battery_std_rounded,
-                      size: 14,
-                      color: accent,
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Home Screen Widget',
+                            style: TextStyle(
+                              fontSize: 18,
+                              fontWeight: FontWeight.w700,
+                              color: p.text,
+                            ),
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: p.pillBg,
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            _widgetStatus.widgetCount > 0
+                                ? '${_widgetStatus.widgetCount} active'
+                                : 'Resizable',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: p.primary,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
+                    const SizedBox(height: 6),
                     Text(
-                      statusText,
-                      style: TextStyle(
-                        color: accent,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: 0.5,
+                      'Resize directly on your home screen for Compact (2×1), Standard (3×1), or Large (4×2).',
+                      style: TextStyle(fontSize: 12, color: p.textMuted),
+                    ),
+                    const SizedBox(height: 14),
+                    Center(
+                      child: WidgetPreviewCard(
+                        snapshot: snap,
+                        widgetTheme: _settings.widgetTheme,
+                        tempUnit: _settings.tempUnit,
+                        voltageUnit: _settings.voltageUnit,
+                        accentColor: accent,
+                        previewSize: previewSize,
+                        onTapRefresh: () => _refreshAll(syncWidget: true),
                       ),
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        for (final item in const [
+                          (PreviewWidgetSize.compact, 'Compact'),
+                          (PreviewWidgetSize.standard, 'Standard'),
+                          (PreviewWidgetSize.large, 'Large'),
+                        ])
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 3),
+                              child: ChoiceChip(
+                                label: Center(child: Text(item.$2)),
+                                selected: previewSize == item.$1,
+                                onSelected: (_) => setSheetState(
+                                  () => previewSize = item.$1,
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        for (final theme in const [
+                          ('dark', 'Dark'),
+                          ('glass', 'Glass'),
+                          ('light', 'Light'),
+                        ])
+                          Expanded(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 3),
+                              child: ChoiceChip(
+                                label: Center(child: Text(theme.$2)),
+                                selected: _settings.widgetTheme == theme.$1,
+                                onSelected: (_) async {
+                                  await _saveSettings(
+                                    _settings.copyWith(widgetTheme: theme.$1),
+                                  );
+                                  setSheetState(() {});
+                                },
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () => _pinWidget(ctx),
+                            icon: const Icon(
+                                Icons.add_to_home_screen_rounded,
+                                size: 18),
+                            label: const Text('Add Widget'),
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        OutlinedButton.icon(
+                          onPressed: () async {
+                            await _refreshAll(syncWidget: true);
+                            setSheetState(() {});
+                          },
+                          icon: const Icon(Icons.sync_rounded, size: 18),
+                          label: const Text('Sync'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              const Spacer(),
-              Text(
-                snap != null ? '${snap.levelPercent}%' : '--%',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                  color: Color(0xFFF8FAFC),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                maText,
-                style: TextStyle(
-                  fontSize: 48,
-                  height: 1.0,
-                  fontWeight: FontWeight.w800,
-                  color: accent,
-                  letterSpacing: -1.5,
-                ),
-              ),
-              const SizedBox(width: 8),
-              const Padding(
-                padding: EdgeInsets.only(bottom: 7),
-                child: Text(
-                  'mA',
-                  style: TextStyle(
-                    fontSize: 20,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF94A3B8),
-                  ),
-                ),
-              ),
-              const Spacer(),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    wattsText,
-                    style: const TextStyle(
-                      fontSize: 22,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFFF8FAFC),
-                    ),
-                  ),
-                  const Text(
-                    'Power',
-                    style: TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: LinearProgressIndicator(
-              minHeight: 7,
-              value: ((snap?.levelPercent ?? 0) / 100).clamp(0.0, 1.0),
-              backgroundColor: const Color(0x3364748B),
-              valueColor: AlwaysStoppedAnimation<Color>(accent),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSparklineCard(Color accent, double avgAbs) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: const Color(0x2294A3B8)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text(
-                'Live Current History',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFFE2E8F0),
-                ),
-              ),
-              const Spacer(),
-              Text(
-                '${_historyMa.length} samples',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          CurrentSparkline(samples: _historyMa, accentColor: accent),
-          const SizedBox(height: 10),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              _miniStat('Min', _minMa == null ? '--' : '${_minMa!.round()} mA'),
-              _miniStat('Avg', '${avgAbs.round()} mA'),
-              _miniStat(
-                  'Peak', _peakMa == null ? '--' : '${_peakMa!.round()} mA'),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _miniStat(String label, String value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          style: const TextStyle(fontSize: 11, color: Color(0xFF94A3B8)),
-        ),
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFFF1F5F9),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildTelemetryGrid(BatterySnapshot? snap, Color accent) {
-    final counter = snap?.chargeCounterMah != null
-        ? '${snap!.chargeCounterMah} mAh'
-        : 'N/A';
-
-    return GridView.count(
-      crossAxisCount: 2,
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      crossAxisSpacing: 12,
-      mainAxisSpacing: 12,
-      childAspectRatio: 1.85,
-      children: [
-        _metricTile(
-          Icons.electric_bolt_rounded,
-          'Voltage',
-          snap?.formattedVolts ?? '-- V',
-          const Color(0xFF38BDF8),
-        ),
-        _metricTile(
-          Icons.thermostat_rounded,
-          'Temperature',
-          snap?.formattedTemp ?? '-- °C',
-          const Color(0xFFF59E0B),
-        ),
-        _metricTile(
-          Icons.battery_charging_full_rounded,
-          'Charge Counter',
-          counter,
-          accent,
-        ),
-        _metricTile(
-          Icons.health_and_safety_rounded,
-          'Health / Tech',
-          snap == null ? '--' : '${snap.healthLabel} · ${snap.technology}',
-          const Color(0xFFA78BFA),
-        ),
-      ],
-    );
-  }
-
-  Widget _metricTile(IconData icon, String label, String value, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: const Color(0x2294A3B8)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Row(
-            children: [
-              Icon(icon, size: 15, color: color),
-              const SizedBox(width: 6),
-              Expanded(
-                child: Text(
-                  label,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFF94A3B8),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFFF8FAFC),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildWidgetSection(BatterySnapshot? snap, Color accent) {
-    final previewSnap = snap ??
-        BatterySnapshot(
-          currentMa: 2450,
-          averageCurrentMa: 2380,
-          rawCurrentNow: 2450000,
-          voltageVolts: 4.42,
-          powerWatts: 10.8,
-          temperatureC: 33.4,
-          levelPercent: 78,
-          isCharging: true,
-          isPlugged: true,
-          isFull: false,
-          pluggedType: 'AC',
-          statusLabel: 'Charging',
-          speedLabel: 'FAST CHARGE',
-          healthLabel: 'Good',
-          technology: 'Li-ion',
-          chargeCounterMah: 3900,
-          detectedUnit: 'µA → mA',
-          timestampMs: DateTime.now().millisecondsSinceEpoch,
+            );
+          },
         );
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0x2294A3B8)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Text(
-                'Home Screen Widget',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: Color(0xFFF8FAFC),
-                ),
-              ),
-              const Spacer(),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: const Color(0xFF1E293B),
-                  borderRadius: BorderRadius.circular(999),
-                ),
-                child: Text(
-                  _widgetStatus.widgetCount > 0
-                      ? '${_widgetStatus.widgetCount} active'
-                      : 'Not added yet',
-                  style: const TextStyle(
-                    fontSize: 11,
-                    color: Color(0xFFCBD5E1),
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          WidgetPreviewCard(
-            snapshot: previewSnap,
-            widgetTheme: _settings.widgetTheme,
-            accentColor: accent,
-            onTapRefresh: () => _refreshAll(syncWidget: true),
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              for (final theme in const [
-                ('dark', 'Dark'),
-                ('glass', 'Glass'),
-                ('light', 'Light'),
-              ])
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 3),
-                    child: ChoiceChip(
-                      label: Center(child: Text(theme.$2)),
-                      selected: _settings.widgetTheme == theme.$1,
-                      onSelected: (_) => _saveSettings(
-                        _settings.copyWith(widgetTheme: theme.$1),
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: _pinWidget,
-                  icon: const Icon(Icons.add_to_home_screen_rounded, size: 18),
-                  label: const Text('Add Widget'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              OutlinedButton.icon(
-                onPressed: () => _refreshAll(syncWidget: true),
-                icon: const Icon(Icons.sync_rounded, size: 18),
-                label: const Text('Sync'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          _buildMonitorStatusBanner(accent),
-        ],
-      ),
+      },
     );
   }
 
-  Widget _buildMonitorStatusBanner(Color accent) {
-    final running = _widgetStatus.monitorRunning;
-    final statusColor = running ? accent : const Color(0xFFF59E0B);
-    final statusText = running
-        ? 'Live monitor active · every ${_settings.refreshIntervalSec}s'
-        : _widgetStatus.widgetCount == 0
-            ? 'Add the widget to start real-time updates'
-            : !_settings.liveMonitorEnabled
-                ? 'Live monitor is turned off'
-                : _settings.monitorMode == 'charging' &&
-                        _snapshot?.isPlugged != true
-                    ? 'Waiting for charger (Charging-only mode)'
-                    : 'Live monitor stopped — tap Sync to restart';
+  @override
+  Widget build(BuildContext context) {
+    final palette = AppPalette.of(_settings.darkMode);
+    final theme = ThemeData(
+      brightness: palette.isDark ? Brightness.dark : Brightness.light,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: palette.primary,
+        brightness: palette.isDark ? Brightness.dark : Brightness.light,
+        surface: palette.card,
+      ),
+      scaffoldBackgroundColor: palette.bg,
+      useMaterial3: true,
+    );
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          decoration: BoxDecoration(
-            color: statusColor.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: statusColor.withValues(alpha: 0.3)),
-          ),
+    return MaterialApp(
+      title: 'Battery Monitor',
+      debugShowCheckedModeBanner: false,
+      theme: theme,
+      home: Builder(
+        builder: (navContext) {
+          if (_loading) {
+            return Scaffold(
+              backgroundColor: palette.bg,
+              body: Center(
+                child: CircularProgressIndicator(color: palette.primary),
+              ),
+            );
+          }
+
+          final screens = [
+            HomeScreen(
+              snapshot: _snapshot,
+              settings: _settings,
+              palette: palette,
+              chargedTodayMah: _history.chargedTodayMah,
+              onRefresh: () => _refreshAll(syncWidget: true),
+              onOpenSettings: () => setState(() => _tabIndex = 2),
+              onOpenWidgetSheet: () => _openWidgetSheet(navContext),
+            ),
+            HistoryScreen(
+              history: _history,
+              palette: palette,
+              onRefresh: () => _refreshAll(syncWidget: false),
+              onClearHistory: _clearHistory,
+            ),
+            SettingsScreen(
+              appInfo: _appInfo,
+              snapshot: _snapshot,
+              settings: _settings,
+              widgetStatus: _widgetStatus,
+              hasNotifPermission: _hasNotifPermission,
+              palette: palette,
+              onSaveSettings: _saveSettings,
+              onOpenWidgetSheet: () => _openWidgetSheet(navContext),
+              onToggleLiveMonitor: _toggleLiveMonitor,
+              onRequestNotifications: _requestNotifications,
+              onRequestBatteryUnrestricted: _requestBatteryUnrestricted,
+              onRequestExactAlarms: _requestExactAlarms,
+              onSyncWidget: () => _refreshAll(syncWidget: true),
+              onOpenAbout: () => setState(() => _tabIndex = 3),
+            ),
+            AboutScreen(
+              appInfo: _appInfo,
+              palette: palette,
+            ),
+          ];
+
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final useRail = constraints.maxWidth >= 720;
+              if (useRail) {
+                return Scaffold(
+                  backgroundColor: palette.bg,
+                  body: Row(
+                    children: [
+                      NavigationRail(
+                        backgroundColor: palette.navBg,
+                        selectedIndex: _tabIndex,
+                        onDestinationSelected: (i) =>
+                            setState(() => _tabIndex = i),
+                        labelType: NavigationRailLabelType.all,
+                        indicatorColor: palette.pillBg,
+                        selectedIconTheme:
+                            IconThemeData(color: palette.primary),
+                        selectedLabelTextStyle: TextStyle(
+                          color: palette.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        unselectedIconTheme:
+                            IconThemeData(color: palette.textMuted),
+                        unselectedLabelTextStyle: TextStyle(
+                          color: palette.textMuted,
+                          fontSize: 12,
+                        ),
+                        destinations: const [
+                          NavigationRailDestination(
+                            icon: Icon(Icons.home_outlined),
+                            selectedIcon: Icon(Icons.home_rounded),
+                            label: Text('Home'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.bar_chart_outlined),
+                            selectedIcon: Icon(Icons.bar_chart_rounded),
+                            label: Text('History'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.settings_outlined),
+                            selectedIcon: Icon(Icons.settings_rounded),
+                            label: Text('Settings'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.info_outline_rounded),
+                            selectedIcon: Icon(Icons.info_rounded),
+                            label: Text('About'),
+                          ),
+                        ],
+                      ),
+                      VerticalDivider(width: 1, color: palette.border),
+                      Expanded(
+                        child: IndexedStack(
+                          index: _tabIndex,
+                          children: screens,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              }
+
+              return Scaffold(
+                backgroundColor: palette.bg,
+                body: IndexedStack(index: _tabIndex, children: screens),
+                bottomNavigationBar: _EmeraldBottomBar(
+                  palette: palette,
+                  selectedIndex: _tabIndex,
+                  onSelect: (i) => setState(() => _tabIndex = i),
+                ),
+              );
+            },
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _EmeraldBottomBar extends StatelessWidget {
+  const _EmeraldBottomBar({
+    required this.palette,
+    required this.selectedIndex,
+    required this.onSelect,
+  });
+
+  final AppPalette palette;
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    const items = [
+      (Icons.home_rounded, Icons.home_outlined, 'Home'),
+      (Icons.bar_chart_rounded, Icons.bar_chart_outlined, 'History'),
+      (Icons.settings_rounded, Icons.settings_outlined, 'Settings'),
+      (Icons.info_rounded, Icons.info_outline_rounded, 'About'),
+    ];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: palette.navBg,
+        border: Border(top: BorderSide(color: palette.border, width: 0.8)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 62,
           child: Row(
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: statusColor,
-                  shape: BoxShape.circle,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  statusText,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: statusColor,
+              for (var i = 0; i < items.length; i++)
+                Expanded(
+                  child: InkWell(
+                    onTap: () => onSelect(i),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          selectedIndex == i ? items[i].$1 : items[i].$2,
+                          size: 22,
+                          color: selectedIndex == i
+                              ? palette.primary
+                              : palette.textMuted,
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          items[i].$3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: selectedIndex == i
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: selectedIndex == i
+                                ? palette.primary
+                                : palette.textMuted,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          width: selectedIndex == i ? 24 : 0,
+                          height: 2.5,
+                          decoration: BoxDecoration(
+                            color: palette.primary,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ),
-        if (!_hasNotifPermission && _settings.liveMonitorEnabled) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _requestNotifications,
-            icon: const Icon(Icons.notifications_active_rounded, size: 16),
-            label: const Text('Allow notifications for live updates'),
-          ),
-        ],
-        if (_widgetStatus.batteryOptimized && _settings.liveMonitorEnabled) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _requestBatteryUnrestricted,
-            icon: const Icon(Icons.battery_saver_rounded, size: 16),
-            label: const Text('Allow Unrestricted Battery (prevent kill)'),
-          ),
-        ],
-        if (!_widgetStatus.exactAlarmAllowed && _settings.liveMonitorEnabled) ...[
-          const SizedBox(height: 8),
-          OutlinedButton.icon(
-            onPressed: _requestExactAlarms,
-            icon: const Icon(Icons.alarm_rounded, size: 16),
-            label: const Text('Allow Exact Alarms (keep ticking when closed)'),
-          ),
-        ],
-        if (_widgetStatus.lastServiceError != null &&
-            _widgetStatus.lastServiceError!.isNotEmpty) ...[
-          const SizedBox(height: 6),
-          Text(
-            'Last error: ${_widgetStatus.lastServiceError}',
-            style: const TextStyle(fontSize: 11, color: Color(0xFFFB7185)),
-          ),
-        ],
-      ],
-    );
-  }
-
-  Widget _buildSettingsCard(Color accent) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0F172A),
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: const Color(0x2294A3B8)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'Settings & Calibration',
-            style: TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFFF8FAFC),
-            ),
-          ),
-          const SizedBox(height: 8),
-          SwitchListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Real-time Live Monitor'),
-            subtitle: const Text(
-              'Updates the widget live while the screen is on (pauses when screen turns off)',
-              style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-            ),
-            value: _settings.liveMonitorEnabled,
-            activeThumbColor: accent,
-            onChanged: _toggleLiveMonitor,
-          ),
-          if (_settings.liveMonitorEnabled) ...[
-            const SizedBox(height: 4),
-            const Text(
-              'Update when',
-              style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 8,
-              children: [
-                ChoiceChip(
-                  label: const Text('Always (screen on)'),
-                  selected: _settings.monitorMode == 'always',
-                  onSelected: (_) => _saveSettings(
-                    _settings.copyWith(monitorMode: 'always'),
-                  ),
-                ),
-                ChoiceChip(
-                  label: const Text('Charging only'),
-                  selected: _settings.monitorMode == 'charging',
-                  onSelected: (_) => _saveSettings(
-                    _settings.copyWith(monitorMode: 'charging'),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-          ],
-          const Divider(color: Color(0x2294A3B8)),
-          const SizedBox(height: 4),
-          const Text(
-            'Refresh interval',
-            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final sec in const [2, 3, 5, 10])
-                ChoiceChip(
-                  label: Text('${sec}s'),
-                  selected: _settings.refreshIntervalSec == sec,
-                  onSelected: (_) => _saveSettings(
-                    _settings.copyWith(refreshIntervalSec: sec),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Current sensor unit',
-            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final unit in const [
-                ('auto', 'Auto'),
-                ('ua', 'µA → mA'),
-                ('ma', 'mA'),
-              ])
-                ChoiceChip(
-                  label: Text(unit.$2),
-                  selected: _settings.unitMode == unit.$1,
-                  onSelected: (_) => _saveSettings(
-                    _settings.copyWith(unitMode: unit.$1),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          const Text(
-            'Sign polarity (+/-)',
-            style: TextStyle(fontSize: 12, color: Color(0xFF94A3B8)),
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final sign in const [
-                ('auto', 'Auto'),
-                ('normal', 'Normal'),
-                ('inverted', 'Inverted'),
-              ])
-                ChoiceChip(
-                  label: Text(sign.$2),
-                  selected: _settings.signMode == sign.$1,
-                  onSelected: (_) => _saveSettings(
-                    _settings.copyWith(signMode: sign.$1),
-                  ),
-                ),
-            ],
-          ),
-          if (_snapshot != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              'Raw sensor: ${_snapshot!.rawCurrentNow}  ·  Detected: ${_snapshot!.detectedUnit}',
-              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTipCard() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF0B1220),
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0x2238BDF8)),
-      ),
-      child: const Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(Icons.info_outline_rounded, size: 18, color: Color(0xFF38BDF8)),
-          SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              'Note: Charging speed is measured in mA (and watts W = V × A), '
-              'while mAh is total battery capacity. If your phone shows inverted '
-              'or tiny/huge readings, switch unit or sign polarity above.',
-              style: TextStyle(
-                fontSize: 12,
-                color: Color(0xFF94A3B8),
-                height: 1.4,
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }

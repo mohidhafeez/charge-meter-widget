@@ -10,7 +10,7 @@
     android:paddingEnd="14dp"
     android:paddingBottom="10dp">
 
-    <!-- Top row: bolt + status + refresh button -->
+    <!-- Top row: bolt + status + percent + refresh -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -32,8 +32,8 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="FAST CHARGE · AC"
-            android:textColor="#10B981"
+            android:text="FAST CHARGING · AC"
+            android:textColor="#22C55E"
             android:textSize="10sp"
             android:textStyle="bold" />
 
@@ -42,7 +42,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
-            android:text="78%"
+            android:maxLines="1"
+            android:text="88%"
             android:textColor="#F8FAFC"
             android:textSize="12sp"
             android:textStyle="bold" />
@@ -56,7 +57,7 @@
             android:src="@drawable/ic_refresh" />
     </LinearLayout>
 
-    <!-- Middle row: giant mA readout + Watts badge -->
+    <!-- Middle row: giant mA readout + Watts -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
@@ -70,8 +71,9 @@
             android:layout_height="wrap_content"
             android:fontFamily="sans-serif-medium"
             android:includeFontPadding="false"
+            android:maxLines="1"
             android:text="+2450"
-            android:textColor="#10B981"
+            android:textColor="#22C55E"
             android:textSize="28sp"
             android:textStyle="bold" />
 
@@ -82,6 +84,7 @@
             android:layout_marginStart="4dp"
             android:layout_marginBottom="3dp"
             android:layout_weight="1"
+            android:maxLines="1"
             android:text="mA"
             android:textColor="#94A3B8"
             android:textSize="13sp"
@@ -92,22 +95,23 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginBottom="3dp"
+            android:maxLines="1"
             android:text="11.2 W"
             android:textColor="#F8FAFC"
             android:textSize="14sp"
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Thin battery bar -->
+    <!-- Glowing emerald battery bar -->
     <ProgressBar
         android:id="@+id/widget_battery_bar"
         style="@android:style/Widget.ProgressBar.Horizontal"
         android:layout_width="match_parent"
-        android:layout_height="4dp"
+        android:layout_height="5dp"
         android:layout_marginTop="5dp"
         android:layout_marginBottom="5dp"
         android:max="100"
-        android:progress="78"
+        android:progress="88"
         android:progressDrawable="@drawable/widget_progress_charging" />
 
     <!-- Bottom metadata row: voltage, temp, updated time -->
@@ -124,7 +128,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="4.42 V  ·  33.5°C"
+            android:text="4.16 V  ·  30.4°C"
             android:textColor="#94A3B8"
             android:textSize="10sp" />
 
@@ -132,7 +136,8 @@
             android:id="@+id/widget_updated"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="17:32:04"
+            android:maxLines="1"
+            android:text="18:12:04"
             android:textColor="#94A3B8"
             android:textSize="10sp" />
     </LinearLayout>
